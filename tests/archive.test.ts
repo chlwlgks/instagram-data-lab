@@ -11,7 +11,7 @@ test("가상 ZIP의 공동 1위, 분할 기록, DM 방향, KST 자정과 날짜 
       await readFile(new URL("../public/example.zip", import.meta.url)),
     ]),
   );
-  assert.equal(r.files.length, 15);
+  assert.equal(r.files.length, 18);
   assert.ok(r.files.every((f) => f.status !== "읽기 오류"));
   assert.deepEqual(ranking(r.groups).slice(0, 2).sort(), [
     "posts_viewed",
@@ -26,8 +26,12 @@ test("가상 ZIP의 공동 1위, 분할 기록, DM 방향, KST 자정과 날짜 
   assert.equal(r.groups.posts.missing, 1);
   assert.equal(r.groups.posts.days[6], 1);
   assert.equal(r.groups.posts.hours[0], 1);
-  assert.equal(r.groups.sent.count, 1);
-  assert.equal(r.groups.received.count, 1);
+  assert.equal(r.social.followers?.[0].name, "demo_friend");
+  assert.equal(r.social.following?.[0].name, "demo_friend");
+  assert.equal(r.social.conversations.length, 3);
+  assert.deepEqual(r.social.conversations[0].messages.map(m => m.body).sort(), ["그래프 같이 볼래?", "좋아! 같이 보자."].sort());
+  assert.equal(r.groups.sent.count, 3);
+  assert.equal(r.groups.received.count, 5);
   assert.equal(r.groups.ads_viewed.count, 12);
   assert.equal(r.groups.search, undefined);
 });

@@ -1,3 +1,4 @@
+import { interaction, type Interaction } from "./interactions.ts";
 import { activities, category } from "./catalog.ts";
 export type Bin = {
   count: number;
@@ -5,6 +6,7 @@ export type Bin = {
   months: Record<string, number>;
   days: number[];
   hours: number[];
+  dates: Record<string, number>;
   first: number;
   last: number;
 };
@@ -15,12 +17,16 @@ export type Item = {
   status: string;
   count: number;
 };
-export type Report = { groups: Record<string, Bin>; files: Item[] };
+type Follow = { name: string; time: number };
+export type Conversation = { memberAccounts?: {name:string; username:string}[]; title: string; members: string[]; messages: { sender: string; time: number; body: string }[] };
+export type Social = { interactions?: Interaction[]; ownerNames: string[]; followers?: Follow[]; following?: Follow[]; conversations: Conversation[] };
+export type Report = { social: Social; groups: Record<string, Bin>; files: Item[] };
 export const bin = (): Bin => ({
   count: 0,
   missing: 0,
   months: {},
   days: Array(7).fill(0),
+  dates: {},
   hours: Array(24).fill(0),
   first: Infinity,
   last: -Infinity,
@@ -32,7 +38,9 @@ export function add(b: Bin, time: number) {
     b.missing++;
     return;
   }
-  const month = date.toISOString().slice(0, 7);
+  const day = date.toISOString().slice(0, 10);
+  b.dates[day] = (b.dates[day] || 0) + 1;
+  const month = day.slice(0, 7);
   b.months[month] = (b.months[month] || 0) + 1;
   b.days[(date.getUTCDay() + 6) % 7]++;
   b.hours[date.getUTCHours()]++;
@@ -44,6 +52,8 @@ export function merge(a: Bin, b: Bin) {
   a.missing += b.missing;
   for (const [k, v] of Object.entries(b.months))
     a.months[k] = (a.months[k] || 0) + v;
+  for (const [day, count] of Object.entries(b.dates))
+    a.dates[day] = (a.dates[day] || 0) + count;
   b.days.forEach((v, i) => (a.days[i] += v));
   b.hours.forEach((v, i) => (a.hours[i] += v));
   a.first = Math.min(a.first, b.first);
@@ -70,7 +80,7 @@ export function timestamp(r: Row) {
   const t = values.find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
   return t ? Number(t) * 1000 : NaN;
 }
-function display(v: unknown) {
+function decoded(v: unknown) {
   if (typeof v !== "string") return "";
   let s = v;
   if (/[^\x00-\x7F]/.test(s) && [...s].every((c) => c.charCodeAt(0) < 256)) {
@@ -80,7 +90,10 @@ function display(v: unknown) {
       );
     } catch {}
   }
-  return s.trim().normalize().toLowerCase();
+  return s;
+}
+function display(v: unknown) {
+  return decoded(v).trim().normalize().toLowerCase();
 }
 export function collectProfile(d: any, aliases: Set<string>) {
   const visit = (x: any) => {
@@ -105,7 +118,18 @@ export function collectProfile(d: any, aliases: Set<string>) {
   if (Array.isArray(d)) d.forEach(visit);
   else visit(d);
 }
+function messageBody(m: Row) {
+  const parts = [decoded(m.content)];
+  for (const [key, name] of Object.entries({ photos: "사진", videos: "동영상", audio_files: "음성", files: "파일", gifs: "GIF" })) {
+    if (Array.isArray(m[key]) && m[key].length) parts.push(`[${name} ${m[key].length}개]`);
+  }
+  if (m.share) parts.push(["[공유]", decoded(m.share.share_text), decoded(m.share.link)].filter(Boolean).join(" "));
+  if (typeof m.call_duration === "number") parts.push(`[통화 ${m.call_duration}초]`);
+  return parts.filter(Boolean).join("\n") || "[본문 없음]";
+}
 export class Analyzer {
+  social: Social = { ownerNames: [], conversations: [] };
+  conversations = new Map<string, Conversation>();
   groups: Report["groups"] = Object.create(null);
   aliases = new Set<string>();
   senders = new Map<string, Bin>();
@@ -129,7 +153,22 @@ export class Analyzer {
               .filter(Boolean),
           ),
         );
+      let conversation = this.conversations.get(thread);
+      if (!conversation) {
+        conversation = { title: "", members: [], messages: [] };
+        this.conversations.set(thread, conversation);
+        this.social.conversations.push(conversation);
+      }
+      conversation.title ||= decoded(d.title);
+      for (const p of d.participants || []) {
+        if (!p?.username || !p.name) continue;
+        const identity = {name: decoded(p.name), username: decoded(p.username)};
+        const entries = conversation.memberAccounts ??= [];
+        if (!entries.some(v => v.name === identity.name && v.username === identity.username)) entries.push(identity);
+      }
+      conversation.members = [...new Set([...conversation.members, ...(d.participants || []).map((p: Row) => decoded(p?.name)).filter(Boolean)])];
       for (const m of d.messages) {
+        conversation.messages.push({ sender: decoded(m?.sender_name), time: timestamp(m || {}), body: messageBody(m || {}) });
         const n = display(m?.sender_name);
         if (!this.senders.has(n)) this.senders.set(n, bin());
         add(this.senders.get(n)!, timestamp(m || {}));
@@ -170,6 +209,18 @@ export class Analyzer {
       if (!lists.length) return null;
       rows = lists.flat();
     }
+    if (key === "likes" || key === "comments") {
+      const events = this.social.interactions ??= [];
+      for (const row of rows) events.push(interaction(path, row || {}, decoded));
+    }
+    if (key === "followers" || key === "following") {
+      const list = this.social[key] ??= [];
+      for (const r of rows) {
+        const entry = r?.string_list_data?.[0];
+        const handle = decoded(entry?.value || r?.title || entry?.href?.match(/instagram\.com\/(?:_u\/)?([\w.]+)\/?$/i)?.[1]).trim();
+        if (handle) list.push({ name: handle, time: timestamp(r) });
+      }
+    }
     for (const r of rows) add(this.group(key), obj(r) ? timestamp(r) : NaN);
     return rows.length;
   }
@@ -184,6 +235,7 @@ export class Analyzer {
     const identified =
       [...this.aliases].some((n) => this.senders.has(n)) ||
       lists.some((s) => [...s].some((n) => this.aliases.has(n)));
+    this.social.ownerNames = identified ? [...this.aliases] : [];
     for (const [n, b] of this.senders)
       merge(
         this.group(

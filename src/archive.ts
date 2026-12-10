@@ -165,7 +165,7 @@ export async function analyze(
         progress(files.length, entries.length);
     }
     a.finish();
-    return { groups: a.groups, files };
+    return { groups: a.groups, files, social: a.social };
   } finally {
     await reader.close();
   }
