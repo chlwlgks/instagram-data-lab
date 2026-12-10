@@ -1,0 +1,199 @@
+import { activities, category } from "./catalog.ts";
+export type Bin = {
+  count: number;
+  missing: number;
+  months: Record<string, number>;
+  days: number[];
+  hours: number[];
+  first: number;
+  last: number;
+};
+export type Item = {
+  path: string;
+  size: number;
+  type: string;
+  status: string;
+  count: number;
+};
+export type Report = { groups: Record<string, Bin>; files: Item[] };
+export const bin = (): Bin => ({
+  count: 0,
+  missing: 0,
+  months: {},
+  days: Array(7).fill(0),
+  hours: Array(24).fill(0),
+  first: Infinity,
+  last: -Infinity,
+});
+export function add(b: Bin, time: number) {
+  b.count++;
+  const date = new Date(time + 32400000);
+  if (!Number.isFinite(time) || time <= 0 || isNaN(date.getTime())) {
+    b.missing++;
+    return;
+  }
+  const month = date.toISOString().slice(0, 7);
+  b.months[month] = (b.months[month] || 0) + 1;
+  b.days[(date.getUTCDay() + 6) % 7]++;
+  b.hours[date.getUTCHours()]++;
+  b.first = Math.min(b.first, time);
+  b.last = Math.max(b.last, time);
+}
+export function merge(a: Bin, b: Bin) {
+  a.count += b.count;
+  a.missing += b.missing;
+  for (const [k, v] of Object.entries(b.months))
+    a.months[k] = (a.months[k] || 0) + v;
+  b.days.forEach((v, i) => (a.days[i] += v));
+  b.hours.forEach((v, i) => (a.hours[i] += v));
+  a.first = Math.min(a.first, b.first);
+  a.last = Math.max(a.last, b.last);
+}
+export const ranking = (g: Report["groups"]) =>
+  Object.keys(g)
+    .filter((k) => Object.hasOwn(activities, k) && g[k].count)
+    .sort((a, b) => g[b].count - g[a].count);
+type Row = Record<string, any>;
+const obj = (v: unknown): v is Row =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+export function timestamp(r: Row) {
+  const values = [
+    r.timestamp_ms ? Number(r.timestamp_ms) / 1000 : 0,
+    r.timestamp,
+    r.creation_timestamp,
+    r.string_map_data?.Time?.timestamp,
+    r.string_map_data?.["시간"]?.timestamp,
+    r.string_list_data?.[0]?.timestamp,
+    ...Object.values(r.string_map_data || {}).map((v: any) => v?.timestamp),
+    r.media?.[0]?.creation_timestamp,
+  ];
+  const t = values.find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+  return t ? Number(t) * 1000 : NaN;
+}
+function display(v: unknown) {
+  if (typeof v !== "string") return "";
+  let s = v;
+  if (/[^\x00-\x7F]/.test(s) && [...s].every((c) => c.charCodeAt(0) < 256)) {
+    try {
+      s = new TextDecoder("utf-8", { fatal: true }).decode(
+        Uint8Array.from(s, (c) => c.charCodeAt(0)),
+      );
+    } catch {}
+  }
+  return s.trim().normalize().toLowerCase();
+}
+export function collectProfile(d: any, aliases: Set<string>) {
+  const visit = (x: any) => {
+    if (!obj(x)) return;
+    for (const [k, v] of Object.entries(x)) {
+      if (/^(username|name|full name|사용자 이름|이름)$/i.test(display(k))) {
+        const n = display(v?.value ?? v);
+        if (n) aliases.add(n);
+      }
+    }
+    if (
+      /^(username|name|full name|사용자 이름|이름)$/i.test(display(x.label))
+    ) {
+      const n = display(x.value);
+      if (n) aliases.add(n);
+    }
+    for (const v of Object.values(x)) {
+      if (Array.isArray(v)) v.forEach(visit);
+      else if (obj(v)) visit(v);
+    }
+  };
+  if (Array.isArray(d)) d.forEach(visit);
+  else visit(d);
+}
+export class Analyzer {
+  groups: Report["groups"] = Object.create(null);
+  aliases = new Set<string>();
+  senders = new Map<string, Bin>();
+  threads = new Map<string, Set<string>>();
+  group(k: string) {
+    return (this.groups[k] ??= bin());
+  }
+  json(path: string, d: any): number | null {
+    if (
+      /(?:^|\/)personal_information\/personal_information\.(json)$/i.test(path)
+    )
+      collectProfile(d, this.aliases);
+    if (obj(d) && Array.isArray(d.messages)) {
+      const thread = path.slice(0, path.lastIndexOf("/"));
+      if (!this.threads.has(thread))
+        this.threads.set(
+          thread,
+          new Set(
+            (d.participants || [])
+              .map((v: Row) => display(v?.name))
+              .filter(Boolean),
+          ),
+        );
+      for (const m of d.messages) {
+        const n = display(m?.sender_name);
+        if (!this.senders.has(n)) this.senders.set(n, bin());
+        add(this.senders.get(n)!, timestamp(m || {}));
+      }
+      return d.messages.length;
+    }
+    const key = category(path);
+    let rows: any[];
+    const listFields = [
+      "advertisers_using_your_activity_or_information",
+      "other_categories_used_to_reach_you",
+      "recently_viewed_items",
+    ];
+    if (
+      listFields.includes(key) &&
+      obj(d) &&
+      Array.isArray(d.label_values) &&
+      d.label_values.some((v: Row) => Array.isArray(v.vec))
+    ) {
+      rows = d.label_values.flatMap((v: Row) =>
+        Array.isArray(v.vec) ? v.vec : [],
+      );
+    } else if (Array.isArray(d)) rows = d;
+    else if (!obj(d)) return null;
+    else if (
+      [
+        "timestamp",
+        "media",
+        "label_values",
+        "string_list_data",
+        "string_map_data",
+        "creation_timestamp",
+      ].some((k) => k in d)
+    )
+      rows = [d];
+    else {
+      const lists = Object.values(d).filter(Array.isArray);
+      if (!lists.length) return null;
+      rows = lists.flat();
+    }
+    for (const r of rows) add(this.group(key), obj(r) ? timestamp(r) : NaN);
+    return rows.length;
+  }
+  finish() {
+    const lists = [...this.threads.values()].filter((s) => s.size);
+    // Identify a unique common participant across independent conversations.
+    const common =
+      lists.length >= 2
+        ? [...lists[0]].filter((n) => lists.every((s) => s.has(n)))
+        : [];
+    if (common.length === 1) this.aliases.add(common[0]);
+    const identified =
+      [...this.aliases].some((n) => this.senders.has(n)) ||
+      lists.some((s) => [...s].some((n) => this.aliases.has(n)));
+    for (const [n, b] of this.senders)
+      merge(
+        this.group(
+          !n || !identified
+            ? "unknownDM"
+            : this.aliases.has(n)
+              ? "sent"
+              : "received",
+        ),
+        b,
+      );
+  }
+}
