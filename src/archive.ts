@@ -165,6 +165,10 @@ export async function analyze(
         progress(files.length, entries.length);
     }
     a.finish();
+    for (const file of files) {
+      const time = a.mediaTimes.get(file.path);
+      if (time) file.recordTime = time;
+    }
     return { groups: a.groups, files, social: a.social };
   } finally {
     await reader.close();

@@ -61,6 +61,8 @@ const other: Record<string, string> = {
   last_known_location: "최근 위치",
   signup_details: "가입 정보",
   profile_activity: "프로필 활동",
+  edits_personal_information: "Edits · 개인 정보",
+  story_insights: "스토리 인사이트",
   audience_insights: "대상 인사이트",
   profiles_reached: "도달 인사이트",
   content_interactions: "콘텐츠 인사이트",
@@ -93,7 +95,9 @@ export function category(path: string) {
     .pop()!
     .replace(/\.(json|html?)$/, "")
     .replace(/_\d+$/, "");
-  if (path.includes("/threads/")) return "threads/" + stem;
+  if (stem === "stories" && /(?:^|\/)past_instagram_insights\//i.test(path)) return "story_insights";
+  if (stem === "personal_information" && /(?:^|\/)edits\//i.test(path)) return "edits_personal_information";
+  if (/(?:^|\/)threads\//i.test(path)) return "threads/" + stem;
   if (path.includes("/subscriptions/") && stem === "reels")
     return "subscriptions_reels";
   if (

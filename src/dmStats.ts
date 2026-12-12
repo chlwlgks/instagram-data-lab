@@ -1,6 +1,11 @@
 import type { Social } from "./model";
 
 const norm = (s: string) => s.trim().normalize().toLowerCase();
+export function messageDirection(sender: string, owners: ReadonlySet<string>) {
+  const name = norm(sender);
+  if (!name || !owners.size) return "unknown";
+  return owners.has(name) ? "sent" : "received";
+}
 const dayMs = 86400000;
 const localDay = (time: number) => Math.floor((time + 32400000) / dayMs);
 export const dayLabel = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
@@ -21,7 +26,8 @@ export function dmStats(s: Social, period = 0) {
       if (sender) identities.set(sender, m.sender);
       const day = localDay(m.time);
       if (period && !(day >= start && day <= end)) continue;
-      const direction = !sender || !self.size ? 0 : self.has(sender) ? 1 : 2;
+      const kind = messageDirection(sender, self);
+      const direction = kind === "sent" ? 1 : kind === "received" ? 2 : 0;
       if (direction === 1) sent++;
       else if (direction === 2) received++;
       else unknown++;

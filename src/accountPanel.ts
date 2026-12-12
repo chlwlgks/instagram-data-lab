@@ -1,13 +1,13 @@
 import { accountStats, kinds, type Kind } from "./interactions";
 import type { Social } from "./model";
 export function accountPanel(root: HTMLElement, social: Social, selectPerson:(account:string)=>void) {
-  root.innerHTML = `<h2>어느 계정에 좋아요와 댓글을 많이 남겼을까?</h2>
+  root.innerHTML = `<h2>계정별 좋아요·댓글</h2>
   <p data-summary></p><p data-mutual></p><div class="filters">
   <label>활동 <select data-metric><option value="all">좋아요 + 댓글</option><option value="likes">모든 좋아요</option><option value="comments">내가 쓴 댓글</option></select></label>
   <label>팔로우 관계 <select data-rel><option value="">전체 계정</option><option>맞팔로우</option><option>나만 팔로우</option><option>상대만 팔로우</option><option>양쪽 목록에 없음</option></select></label>
   <label>계정 검색 <input data-search type="search"></label></div>
   <p data-lead aria-live="polite"></p><div class="tablewrap"><table><thead><tr><th>계정</th><th>팔로우 관계</th><th>선택 활동</th><th>스토리 좋아요</th><th>게시물 좋아요</th><th>댓글 좋아요</th><th>릴스 댓글</th><th>게시물 댓글</th></tr></thead><tbody></tbody></table></div>
-  <div class="pager"><button data-prev>이전</button><span data-page></span><button data-next>다음</button></div>
+  <div class="pager"><button data-prev>이전</button><span data-page role="status"></span><button data-next>다음</button></div>
   <p data-note></p>`;
   const find = <T extends HTMLElement>(selector:string) => root.querySelector<T>(selector)!;
   const metric = find<HTMLSelectElement>("[data-metric]"), rel = find<HTMLSelectElement>("[data-rel]"), search = find<HTMLInputElement>("[data-search]");
@@ -46,9 +46,17 @@ export function accountPanel(root: HTMLElement, social: Social, selectPerson:(ac
       body.append(tr);
     }
     prev.disabled = page === 0; next.disabled = (page+1)*10 >= matches.length;
-    find("[data-page]").textContent = `${matches.length}개 계정 · ${matches.length ? page+1:0} / ${Math.ceil(matches.length/10)}`;
+    find("[data-page]").textContent = matches.length ? `${matches.length}개 계정 · ${page+1} / ${Math.ceil(matches.length/10)}` : "일치하는 계정이 없습니다.";
   }
   metric.onchange = rel.onchange = search.oninput = () => { page=0; render(); };
-  prev.onclick = () => {page--; render();}; next.onclick = () => {page++; render();};
+  function move(step: number) {
+    page += step;
+    render();
+    const table = root.querySelector<HTMLElement>(".tablewrap")!;
+    table.focus({preventScroll:true});
+    table.scrollIntoView();
+  }
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
   render();
 }

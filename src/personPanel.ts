@@ -6,25 +6,39 @@ import type { Social } from "./model";
 export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number)=>void) {
   const {accounts,rooms,links} = peopleIndex(social);
   const handles = new Set([...accounts.keys(), ...[...links.values()].map(v=>v.account)]);
-  root.innerHTML = `<h2>한 사람과의 교류</h2><div class="filters"><label>계정·대화 상대 검색 <input type="search" data-query></label><label>상대 선택 <select data-person></select></label></div>
+  root.innerHTML = `<h2>한 사람과의 교류</h2><div class="filters"><label>계정·대화 상대 검색 <input type="search" placeholder="사용자 이름 또는 대화방 이름" data-query></label><label>상대 선택 <select data-person></select></label></div>
     <div data-card aria-live="polite"></div><div data-rooms></div>`;
   const find = <T extends HTMLElement>(q:string)=>root.querySelector<T>(q)!;
   const person=find<HTMLSelectElement>("[data-person]");
   const query=find<HTMLInputElement>("[data-query]");
   const fmt=(n:number)=>n.toLocaleString("ko-KR");
   const title=(r:typeof rooms[number])=>r.name+" · "+fmt(r.total)+"건"+(r.last===undefined?"":" · "+dayLabel(r.last));
+  const names = new Map<string,string[]>();
+  for (const room of rooms) {
+    const handle = links.get(room.index)?.account;
+    if (!handle) continue;
+    if (!names.has(handle)) names.set(handle, []);
+    names.get(handle)!.push(room.name);
+  }
+  const items = [...handles].sort().map(h => ({
+    key:"@"+h, label:"@"+h, search:[h,...(names.get(h) || [])].join(" ").toLowerCase(),
+  }));
+  for (const r of rooms) if (!links.has(r.index)) {
+    items.push({key:"#"+r.index,label:title(r)+" (계정 미연결)",search:r.name.toLowerCase()});
+  }
   function options(wanted=person.value) {
     const q=query.value.trim().replace(/^@/,"").toLowerCase();
-    const items=[...handles].sort().map(h=>({key:"@"+h, label:"@"+h, search:h+" "+rooms.filter(r=>links.get(r.index)?.account===h).map(r=>r.name).join(" ")}));
-    for(const r of rooms) if(!links.has(r.index)) items.push({key:"#"+r.index,label:title(r)+" (계정 미연결)",search:r.name});
-    person.replaceChildren(...items.filter(i=>i.search.toLowerCase().includes(q)).map(i=>new Option(i.label,i.key)));
+    const choices = document.createDocumentFragment();
+    for (const item of items) if (item.search.includes(q)) choices.append(new Option(item.label,item.key));
+    person.replaceChildren(choices);
+    person.disabled = person.length === 0;
     if([...person.options].some(o=>o.value===wanted)) person.value=wanted;
     render();
   }
   function render() {
     const card=find("[data-card]"), list=find("[data-rooms]");
     card.replaceChildren(); list.replaceChildren();
-    if(!person.value){card.textContent="조건에 맞는 상대가 없습니다.";return;}
+    if(!person.value){card.textContent=items.length ? "조건에 맞는 상대가 없습니다. 검색어를 지워 전체 목록을 확인하세요." : "이 ZIP에는 확인할 수 있는 계정이나 대화방이 없습니다.";return;}
     const h=person.value.startsWith("@") ? person.value.slice(1) : "";
     const a=accounts.get(h);
     const selected=rooms.filter(r=>h ? links.get(r.index)?.account===h : "#"+r.index===person.value);

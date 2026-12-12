@@ -11,6 +11,7 @@ export type Bin = {
   last: number;
 };
 export type Item = {
+  recordTime?: number;
   path: string;
   size: number;
   type: string;
@@ -18,7 +19,7 @@ export type Item = {
   count: number;
 };
 type Follow = { name: string; time: number };
-export type Conversation = { memberAccounts?: {name:string; username:string}[]; title: string; members: string[]; messages: { sender: string; time: number; body: string }[] };
+export type Conversation = { memberAccounts?: {name:string; username:string}[]; title: string; members: string[]; messages: { sender: string; time: number; body: string; attachments?: string[] }[] };
 export type Social = { interactions?: Interaction[]; ownerNames: string[]; followers?: Follow[]; following?: Follow[]; conversations: Conversation[] };
 export type Report = { social: Social; groups: Record<string, Bin>; files: Item[] };
 export const bin = (): Bin => ({
@@ -80,7 +81,7 @@ export function timestamp(r: Row) {
   const t = values.find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
   return t ? Number(t) * 1000 : NaN;
 }
-function decoded(v: unknown) {
+export function decoded(v: unknown) {
   if (typeof v !== "string") return "";
   let s = v;
   if (/[^\x00-\x7F]/.test(s) && [...s].every((c) => c.charCodeAt(0) < 256)) {
@@ -125,9 +126,20 @@ function messageBody(m: Row) {
   }
   if (m.share) parts.push(["[공유]", decoded(m.share.share_text), decoded(m.share.link)].filter(Boolean).join(" "));
   if (typeof m.call_duration === "number") parts.push(`[통화 ${m.call_duration}초]`);
+  for (const r of Array.isArray(m.reactions) ? m.reactions : []) {
+    if (!obj(r)) continue;
+    const time = timestamp(r);
+    const when = Number.isFinite(time) ? new Date(time + 32400000).toISOString().slice(0, 19).replace("T", " ") + " KST" : "";
+    parts.push(["[반응]", decoded(r.actor), decoded(r.reaction) || decoded(r.sticker_reaction) || "스티커", when].filter(Boolean).join(" "));
+  }
   return parts.filter(Boolean).join("\n") || "[본문 없음]";
 }
 export class Analyzer {
+  mediaTimes = new Map<string, number>();
+  private rememberTime(uri: unknown, time: number) {
+    if (typeof uri === "string" && uri && time > (this.mediaTimes.get(uri) || 0)
+        && Number.isFinite(new Date(time + 32400000).getTime())) this.mediaTimes.set(uri,time);
+  }
   social: Social = { ownerNames: [], conversations: [] };
   conversations = new Map<string, Conversation>();
   groups: Report["groups"] = Object.create(null);
@@ -168,7 +180,10 @@ export class Analyzer {
       }
       conversation.members = [...new Set([...conversation.members, ...(d.participants || []).map((p: Row) => decoded(p?.name)).filter(Boolean)])];
       for (const m of d.messages) {
-        conversation.messages.push({ sender: decoded(m?.sender_name), time: timestamp(m || {}), body: messageBody(m || {}) });
+        const attachments = ["photos", "videos", "audio_files", "files", "gifs"].flatMap(k =>
+          Array.isArray(m?.[k]) ? m[k].map((a: Row) => a?.uri).filter((u: unknown) => typeof u === "string" && u) : []);
+        for (const uri of attachments) this.rememberTime(uri, timestamp(m || {}));
+        conversation.messages.push({ ...(attachments.length ? {attachments} : {}), sender: decoded(m?.sender_name), time: timestamp(m || {}), body: messageBody(m || {}) });
         const n = display(m?.sender_name);
         if (!this.senders.has(n)) this.senders.set(n, bin());
         add(this.senders.get(n)!, timestamp(m || {}));
@@ -221,7 +236,15 @@ export class Analyzer {
         if (handle) list.push({ name: handle, time: timestamp(r) });
       }
     }
-    for (const r of rows) add(this.group(key), obj(r) ? timestamp(r) : NaN);
+    for (const r of rows) {
+      const time = obj(r) ? timestamp(r) : NaN;
+      add(this.group(key), time);
+      if (!obj(r)) continue;
+      this.rememberTime(r.uri, time);
+      if (Array.isArray(r.media)) for (const child of r.media) {
+        if (obj(child)) this.rememberTime(child.uri, timestamp(child) || Number(r.creation_timestamp)*1000);
+      }
+    }
     return rows.length;
   }
   finish() {

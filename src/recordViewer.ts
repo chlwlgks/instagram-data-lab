@@ -1,0 +1,282 @@
+import { thumbnailCache } from "./thumbnailCache";
+import { byTime, orderFiles } from "./recordOrder";
+import { gallery, mediaViewer, references, sectionFor } from "./mediaGallery";
+import { icon } from "./icons";
+import { BlobReader, BlobWriter, TextWriter, ZipReader } from "@zip.js/zip.js";
+import { category, label } from "./catalog";
+import { decoded, timestamp, type Item, type Conversation } from "./model";
+
+type Value = null | boolean | number | string | Value[] | { [key: string]: Value };
+const fieldNames: Record<string, string> = {
+  Search: "검색어", Time: "시각", timestamp: "시각", timestamp_ms: "메시지 시각",
+  creation_timestamp: "생성 시각", timestamp_value: "시각", title: "이름", href: "링크",
+  uri: "파일 경로", value: "내용", content: "본문", sender_name: "발신자", actor: "반응한 사람",
+  reaction: "반응", label_values: "", string_map_data: "", string_list_data: "", label: "항목",
+};
+function describe(value: Value, key = "", prefix = ""): string[] {
+  if (Array.isArray(value)) return value.flatMap(v => describe(v, key, prefix));
+  if (value !== null && typeof value === "object") {
+    const name = typeof value.label === "string" ? decoded(value.label) : "";
+    const fields = Object.entries(value).filter(([k]) => k !== "label" || !name);
+    const context = name || (key && !["label_values","string_map_data","string_list_data","media_map_data","dict","vec"].includes(key) ? decoded(key) : prefix);
+    const lines = fields.flatMap(([k, v]) => describe(v, k, context));
+    return lines.length ? lines : name ? [name] : [];
+  }
+  if (value === "" || value === null) return [];
+  let text = typeof value === "string" ? decoded(value) : String(value);
+  if (typeof value === "number" && value > 0 && /^(creation_timestamp|timestamp(_ms|_value)?)$/.test(key)) {
+    const date = new Date((key === "timestamp_ms" ? value : value * 1000) + 32400000);
+    if (Number.isFinite(date.getTime())) text = date.toISOString().slice(0,19).replace("T"," ") + " KST";
+  }
+  const field = key === "value" && prefix ? "" : (Object.hasOwn(fieldNames,key) ? fieldNames[key] : decoded(key));
+  return [[prefix, field, text].filter(Boolean).join(" · ")];
+}
+function records(data: Value): Value[] {
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === "object") {
+    const entries = Object.entries(data);
+    if (entries.length === 1 && Array.isArray(entries[0][1]) && !["media","label_values","string_list_data"].includes(entries[0][0]))
+      return entries[0][1];
+    if (Array.isArray(data.messages)) {
+      const {messages, ...metadata} = data;
+      return [metadata, ...messages];
+    }
+  }
+  return [data];
+}
+
+export function recordViewer(root: HTMLElement, source: Blob, files: Item[], chats: Conversation[]) {
+  root.innerHTML = '<h2>활동 내역</h2><nav class="record-tabs" aria-label="활동 내역 분류"></nav><div class="record-filters"><div class="filters"><label>기록 종류 <select data-kind></select></label><label>원본 파일 <select data-source></select></label></div><details class="source-path"><summary>전체 경로 보기</summary><p></p></details></div><div data-content></div>';
+  const kind = root.querySelector<HTMLSelectElement>("[data-kind]")!;
+  const select = root.querySelector<HTMLSelectElement>("[data-source]")!;
+  const content = root.querySelector<HTMLElement>("[data-content]")!;
+  const groups = new Map<string, Item[]>();
+  const paths = new Map(files.map(f => [f.path, f]));
+  const tabs = root.querySelector<HTMLElement>(".record-tabs")!;
+  const filters = root.querySelector<HTMLElement>(".record-filters")!;
+  const sections = new Map<string,Item[]>();
+  const refs = references(chats);
+  let media: ReturnType<typeof gallery> | undefined;
+  let inlineViewer: ReturnType<typeof mediaViewer> | undefined;
+  for (const file of files) {
+    const section = sectionFor(file);
+    if (!sections.has(section)) sections.set(section, []);
+    sections.get(section)!.push(file);
+    if (section !== "기록") continue;
+    const key = category(file.path);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(file);
+  }
+  for (const [section, glyph] of [["기록","list"],["사진","photo"],["영상","play"],["음성","sound"],["기타","folder"]] as const) {
+    if (!sections.has(section)) continue;
+    const button = document.createElement("button");
+    button.innerHTML = icon(glyph) + section;
+    button.dataset.sectionName = section;
+    button.onclick = () => {
+      if (button.getAttribute("aria-pressed") !== "true") show(section);
+    };
+    tabs.append(button);
+  }
+  function show(section: string, target?: Item) {
+    clear();
+    for (const button of tabs.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(section === button.dataset.sectionName));
+    }
+    filters.hidden = section !== "기록";
+    if (section === "기록") {
+      void showRecord(target?.path || select.value);
+    } else {
+      media = gallery(content, sections.get(section)!, refs, read, cache);
+      if (target) media.open(target);
+    }
+  }
+  const priority = ["search","saved_posts","link_history","story_insights"];
+  const ordered = [...new Set([...priority.filter(k => groups.has(k)), ...groups.keys()])];
+  for (const key of ordered) kind.add(new Option(key === "message" ? "DM 원본" : label(key), key));
+  const reader = new ZipReader(new BlobReader(source), {useWebWorkers:false});
+  let index: Promise<Map<string, import("@zip.js/zip.js").FileEntry>> | undefined;
+  const cache = thumbnailCache(orderFiles(sections.get("사진") || [], "newest"), read);
+  let version = 0, url = "";
+  function clear() {
+    version++;
+    media?.dispose();
+    media = undefined;
+    inlineViewer?.dispose();
+    inlineViewer = undefined;
+    content.replaceChildren();
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+  }
+  function sources() {
+    select.replaceChildren();
+    const entries = groups.get(kind.value) || [];
+    const fragment = document.createDocumentFragment();
+    for (const f of entries) {
+      const split = f.path.lastIndexOf("/");
+      const suffix = entries.length > 1 && split >= 0 ? " · " + f.path.slice(0,split) : "";
+      fragment.append(new Option(f.path.slice(split+1) + suffix, f.path));
+    }
+    select.append(fragment);
+    select.disabled = entries.length === 1;
+    select.parentElement!.hidden = entries.length === 1;
+    root.querySelector(".source-path summary")!.textContent = entries.length === 1
+      ? "원본 · " + entries[0].path.split("/").pop() : "전체 경로 보기";
+  }
+  function list(values: Value[]) {
+    content.innerHTML = '<label>내역 검색 <input type="search" placeholder="선택한 파일에서 검색"></label><div class="sort-row"><span data-count role="status"></span><label>정렬 <select aria-label="기록 정렬"><option value="original">원본 순서</option><option value="newest">최신순</option><option value="oldest">오래된순</option></select></label></div><small class="order-note"></small><div data-list></div><div class="pager"><button>이전</button><span></span><button>다음</button></div>';
+    const input = content.querySelector("input")!;
+    const rows = content.querySelector<HTMLElement>("[data-list]")!;
+    const [prev,next] = content.querySelectorAll("button");
+    const sort = content.querySelector("select")!;
+    const note = content.querySelector<HTMLElement>(".order-note")!;
+    const times = new Map<Value,number>();
+    let page = 0, matches = values;
+    function render() {
+      rows.replaceChildren();
+      for (const v of matches.slice(page*20,page*20+20)) {
+        const item = document.createElement("article");
+        const lines = describe(v);
+        const summary = document.createElement("p");
+        const linked: Item[] = [];
+        for (const line of lines) {
+          const path = line.split(" · ").at(-1)!;
+          const file = paths.get(path);
+          if (file && file.type !== "기록" && !linked.includes(file)) linked.push(file);
+        }
+        const appendLines = (target: HTMLElement, lines: string[]) => {
+          for (const line of lines) {
+            const offset = line.includes(" · ") ? line.lastIndexOf(" · ") + 3 : 0;
+            const address = line.slice(offset);
+            const attachment = paths.get(address);
+            if (attachment && linked.includes(attachment)) {
+              const open = document.createElement("button");
+              open.className = "inline-attachment";
+              open.textContent = attachment.type + " 열기 · " + address.split("/").pop();
+              open.title = address;
+              open.onclick = () => {
+                inlineViewer ??= mediaViewer(content, read, refs);
+                inlineViewer.open(linked,linked.indexOf(attachment));
+              };
+              target.append(open,"\n");
+            } else if (/^https?:\/\/[^\s]+$/i.test(address)) {
+              const link = document.createElement("a");
+              link.href = address; link.textContent = address;
+              link.target = "_blank"; link.rel = "noopener noreferrer";
+              target.append(line.slice(0,offset),link,"\n");
+            } else target.append(line,"\n");
+          }
+        };
+        appendLines(summary, lines.length ? lines.slice(0,12) : ["값이 비어 있습니다."]);
+        if (lines.length > 12) {
+          const more = document.createElement("details");
+          const title = document.createElement("summary");
+          title.textContent = "나머지 필드 " + (lines.length-12) + "개 보기";
+          more.append(title);
+          more.ontoggle = () => {
+            if (!more.open || more.children.length > 1) return;
+            const rest = document.createElement("p");
+            appendLines(rest, lines.slice(12)); more.append(rest);
+          };
+          item.append(summary, more);
+        } else item.append(summary);
+        const details = document.createElement("details");
+        const heading = document.createElement("summary");
+        heading.textContent = "원본 필드 보기";
+        details.append(heading);
+        details.ontoggle = () => {
+          if (!details.open || details.children.length > 1) return;
+          const pre = document.createElement("pre");
+          pre.textContent = JSON.stringify(v,null,2);
+          details.append(pre);
+        };
+        item.append(details);
+        rows.append(item);
+      }
+      const pages = Math.ceil(matches.length/20);
+      content.querySelector(".pager span")!.textContent = matches.length ? matches.length.toLocaleString("ko-KR") + "개 항목 · " + (page+1) + " / " + pages : "표시할 항목이 없습니다.";
+      content.querySelector("[data-count]")!.textContent = matches.length
+        ? `총 ${matches.length.toLocaleString("ko-KR")}개 항목`
+        : input.value.trim() ? "검색 결과가 없습니다. 다른 검색어를 입력해 주세요." : "표시할 항목이 없습니다.";
+      content.querySelector<HTMLElement>(".pager")!.hidden = pages <= 1;
+      prev.disabled = page === 0;
+      next.disabled = page+1 >= pages;
+    }
+    const searchable = new Map<Value, string>();
+    sort.onchange = input.oninput = () => {
+      const q = input.value.trim().toLowerCase();
+      matches = q ? values.filter(v => {
+        if (!searchable.has(v)) searchable.set(v, describe(v).join("\n").toLowerCase());
+        return searchable.get(v)!.includes(q);
+      }) : values;
+      note.textContent = "";
+      if (sort.value !== "original") {
+        for (const value of matches) {
+          if (value && typeof value === "object" && !Array.isArray(value) && !times.has(value)) times.set(value, timestamp(value));
+        }
+        matches = matches.slice().sort((a,b) => byTime(times.get(a),times.get(b),sort.value === "oldest"));
+        note.textContent = "선택한 파일의 기록 시각 기준 · 날짜 미상은 맨 뒤";
+      }
+      page = 0; render();
+    };
+    function move(step: number) {
+      page += step;
+      render();
+      rows.tabIndex = -1;
+      rows.focus({preventScroll:true});
+      rows.scrollIntoView({block:"start"});
+    }
+    prev.onclick = () => move(-1);
+    next.onclick = () => move(1);
+    render();
+  }
+  async function entryFor(path: string) {
+    index ??= reader.getEntries().then(entries => new Map(entries.filter(e => !e.directory).map(e => [e.filename,e])));
+    return (await index).get(path);
+  }
+  async function read(path: string) {
+    const entry = await entryFor(path);
+    if (!entry || entry.encrypted) throw Error();
+    return entry.getData(new BlobWriter(), {checkSignature:true});
+  }
+  function photo(path: string) {
+    const file = paths.get(path);
+    if (!file) return null;
+    if (file.type === "사진") return () => read(path);
+  }
+  function open(path: string) {
+    const file = paths.get(path);
+    if (!file) {
+      clear();
+      for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed","false");
+      content.textContent = "ZIP에서 해당 파일을 찾을 수 없습니다.";
+      return;
+    }
+    show(sectionFor(file), file);
+  }
+  async function showRecord(path: string) {
+    const ticket = version;
+    if (kind.value !== category(path)) { kind.value = category(path); sources(); }
+    select.value = path;
+    root.querySelector(".source-path p")!.textContent = path;
+    content.textContent = "파일을 여는 중…";
+    try {
+      const entry = await entryFor(path);
+      if (ticket !== version) return;
+      if (!entry || entry.encrypted) throw Error();
+      const raw = await entry.getData(new TextWriter(), {checkSignature:true});
+      if (ticket !== version) return;
+      if (/\.json$/i.test(path)) list(records(JSON.parse(raw.replace(/^\uFEFF/,""))));
+      else list([raw]);
+      const save = document.createElement("a");
+      url = URL.createObjectURL(new Blob([raw], {type:"application/octet-stream"}));
+      save.href = url;
+      save.download = path.split("/").pop() || "record";
+      save.textContent = "원본 파일 저장";
+      content.append(save);
+    } catch { if (ticket === version) content.textContent = "파일을 열 수 없습니다. 파일 처리 결과를 확인해 주세요."; }
+  }
+  kind.onchange = () => { sources(); void open(select.value); };
+  select.onchange = () => void open(select.value);
+  sources();
+  return { open, photo, start() { if (!version) show(tabs.querySelector("button")!.dataset.sectionName!); }, close() { clear(); cache.close(); void reader.close(); } };
+}
