@@ -1,7 +1,20 @@
+import { detailsPanel } from "./insights/panel";
+import { dashboard, mountTrend, sections, workspace } from "./dashboard";
+import { glyph } from "./glyph";
 import { icon } from "./icons";
 import { recordViewer } from "./recordViewer";
 import { socialPanel } from "./social";
+import { closeDialog, observeCharts, showDialog, trackSelection } from "./motion";
 import "./style.css";
+import "./workspace.css";
+import "./insights.css";
+import "./brief.css";
+import "./motion.css";
+import briefStyle from "./brief.css?inline";
+import { playableFiles, sampleMedia, addSamples } from "./insights/samples";
+import { headline, renderBrief, savedReport, updateSampleSummary } from "./brief";
+import { compareRooms, periodBlock, privateRoomTable } from "./compare";
+import { dmStats, orderConversations } from "./dmStats";
 import { comparePeriods, concentration } from "./patterns";
 import { activities, label } from "./catalog";
 import { bin, merge, ranking, type Report, type Bin } from "./model";
@@ -33,30 +46,80 @@ const stamp = (n: number) =>
     : "—";
 let worker: Worker | undefined,
   epoch = 0;
-function home() {
+let dispose: (()=>void) | undefined;
+function openImporter() {
   epoch++;
   worker?.terminate();
   worker = undefined;
-  app.innerHTML = `<div class="landing"><section class="intro">
-    <h1>나의 인스타그램<br><em>활동 리포트</em></h1>
-    <p>언제 가장 활발했는지, 누구와 자주 교류했는지<br class="wide"> 내 인스타그램 기록에서 살펴보세요.</p>
-    <div class="actions"><button class="primary" id="choose">${icon("upload")}내 ZIP 열기</button><button id="demo">예시 리포트 보기 ${icon("arrow")}</button></div>
+  const standalone = !dispose;
+  const overlay = standalone ? document.createElement("section") : document.createElement("dialog");
+  overlay.id = "importer";
+  overlay.setAttribute("aria-labelledby", "import-title");
+  if (standalone) { app.replaceChildren(); window.scrollTo(0,0); }
+  app.append(overlay);
+  let stopTracking: (() => void) | undefined;
+  overlay.onclose = () => {
+    stopTracking?.();
+    if (overlay.isConnected) {
+      epoch++;
+      worker?.terminate();
+      worker = undefined;
+      overlay.remove();
+    }
+  };
+
+  overlay.innerHTML = standalone
+    ? `<div class="import-heading">
+        <h1 id="import-title">${glyph("chart-column-big")}인스타그램 데이터 랩</h1>
+      </div>`
+    : `<div class="row"><h2 id="import-title">데이터 열기</h2><button id="dismiss" aria-label="닫기">${glyph("x")}</button></div>`;
+  overlay.insertAdjacentHTML("beforeend", `
+  <div class="landing"><section class="intro">
+    <button class="dropzone" id="choose">${glyph("file-archive")}<strong>ZIP 파일 열기</strong><span>인스타그램 ZIP 파일을 끌어 놓거나 선택하세요.</span></button>
     <input id="file" type="file" accept=".zip,application/zip" hidden>
-    <p class="privacy">${icon("lock")}파일은 이 브라우저에서만 처리됩니다.</p>
     <p role="alert" id="error"></p>
-    <details class="guide"><summary>어떤 ZIP 파일을 열어야 하나요?</summary>
-      <p>인스타그램 계정 센터에서 내 정보를 기기로 내보낼 때 JSON 형식을 선택하세요. HTML은 일부 기록만 분석할 수 있어요. 내려받은 ZIP 한 개를 압축 해제 없이 선택하세요.</p>
-    </details>
-  </section>
-  <aside class="preview"><div class="preview-head"><strong>예시 리포트</strong><small>가상 데이터</small></div><div id="sample-bars" role="status">예시를 읽는 중…</div></aside></div>
-  <section class="features"><h2>리포트에서 볼 수 있는 것</h2><dl>
-    <div><dt>${icon("chart")}내 활동</dt><dd>가장 많이 한 활동과 월별·요일별·시간대별 패턴</dd></div>
-    <div><dt>${icon("people")}계정별 교류</dt><dd>팔로우 관계와 상대에게 남긴 좋아요·댓글</dd></div>
-    <div><dt>${icon("chat")}DM 대화</dt><dd>대화방별 메시지 수와 메시지·반응·첨부 내역</dd></div>
-    <div><dt>${icon("list")}활동 내역</dt><dd>검색어·저장 게시물·방문 링크와 파일별 상세 기록</dd></div>
-  </dl><details><summary>순위에 포함되는 활동 ${Object.keys(activities).length}종</summary><p>${Object.values(activities).map(esc).join(" · ")}</p></details></section>`;
-  window.scrollTo(0,0);
-  void previewExample(epoch);
+    ${standalone ? "" : `<details class="guide"><summary>ZIP 파일 준비 방법</summary>
+      <ol><li>인스타그램 계정 센터에서 내 정보를 기기로 내보내세요.</li><li>파일 형식은 JSON을 선택하세요. HTML은 일부 기록만 분석할 수 있습니다.</li><li>압축을 풀지 않고 ZIP 파일 한 개를 열거나 이 화면에 끌어다 놓으세요.</li></ol>
+    </details>`}
+  </section></div>
+  <div class="sample-actions"><button id="demo">예시 데이터로 실습하기 ${icon("arrow")}</button>
+    ${standalone ? "</div>" : `<button id="show-preview" aria-expanded="false" aria-controls="sample-options">예시 미리보기 ${glyph("chevron-right")}</button></div>
+  <div id="sample-options" hidden>
+  <aside class="preview" aria-label="가상 데이터 미리보기">
+    <div class="preview-head"><strong>예시 데이터</strong><div role="group" aria-label="그래프 선택"><button data-chart="week" aria-pressed="true">요일별 활동</button><button data-chart="top" aria-pressed="false">활동 순위</button></div></div>
+    <div id="sample-bars" role="status">예시를 읽는 중…</div>
+  </aside>
+  <section class="features"><h2>항목별 예시 보기</h2><div class="examples">
+    ${([
+      ["analysis","chart","내 활동","활동 순위와 월별·요일별·시간대별 패턴"],
+      ["deep","chart","심층 분석","주제별 비교·필드 분포·원본 대조"],
+      ["account","people","계정별 교류","팔로우 관계와 상대에게 남긴 좋아요·댓글"],
+      ["dm","chat","DM 대화","대화방별 메시지 수와 대화·반응·첨부 내역"],
+      ["records","list","활동 내역","검색어·저장 게시물·방문 링크 등 파일별 기록"],
+      ["files","folder","파일 내역","파일 유형·용량·처리 결과"],
+    ] as const).map(([target,symbol,title,description])=>`<button data-example="${target}"><strong>${icon(symbol)}${title}${icon("arrow")}</strong><span>${description}</span></button>`).join("")}
+  </div></section></div><details class="scope"><summary>순위에 포함되는 활동 ${Object.keys(activities).length}종</summary><p>${Object.values(activities).map(esc).join(" · ")}</p></details>`}`);
+  for (const button of app.querySelectorAll<HTMLButtonElement>("[data-example]")) {
+    button.onclick = () => void run(null, true, button.dataset.example);
+  }
+  for (const button of app.querySelectorAll<HTMLButtonElement>("[data-chart]")) {
+    button.onclick = () => {
+      if (button.getAttribute("aria-pressed") === "true") return;
+      for (const item of app.querySelectorAll("[data-chart]")) item.setAttribute("aria-pressed", String(item === button));
+      showSample();
+    };
+  }
+  if (overlay instanceof HTMLDialogElement) {
+    showDialog(overlay);
+    stopTracking = trackSelection(overlay);
+    el("dismiss").onclick = () => closeDialog(overlay);
+    const toggle = el("show-preview"), options = el("sample-options");
+    toggle.onclick = () => {
+      options.hidden = !options.hidden;
+      toggle.setAttribute("aria-expanded", String(!options.hidden));
+      if (!options.hidden && !worker) void previewExample(epoch);
+    };
+  }
   const choose = el<HTMLButtonElement>("choose"),
     demo = el<HTMLButtonElement>("demo"),
     file = el<HTMLInputElement>("file");
@@ -73,20 +136,38 @@ function selectZip(files: FileList) {
   }
   void run(files[0], false);
 }
+// Open the importer when dragging a ZIP over a report.
+window.addEventListener("dragover", event => {
+  if (!event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  if (dispose && !el("importer") && !document.querySelector("dialog[open]")) openImporter();
+  document.querySelector(".landing")?.classList.add("dragging");
+});
+window.addEventListener("dragleave", event => {
+  if (!event.relatedTarget) document.querySelector(".landing")?.classList.remove("dragging");
+});
+window.addEventListener("drop", event => {
+  if (!event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  const landing = document.querySelector(".landing");
+  if (!landing) return;
+  landing.classList.remove("dragging");
+  selectZip(event.dataTransfer.files);
+});
 function sampleChart(report: Report, order: string[]) {
-  const top = order.slice(0,4);
-  const colors = ["#ff88b8","#ffc79f","#baabff","#8bddcf"];
-  const max = report.groups[top[0]]?.count || 1;
-  const rings = top.map((key,i) => {
-    const circle = `cx="100" cy="100" r="${89-i*18}" pathLength="100"`;
-    return `<circle ${circle} stroke="#ffffff18"/><circle ${circle} stroke="${colors[i]}" stroke-dasharray="${92*report.groups[key].count/max} 100"/>`;
-  });
-  return `<h2>가장 많이 한 활동</h2><div class="sample-chart">
-    <svg viewBox="0 0 200 200" aria-hidden="true" fill="none" stroke-width="13" stroke-linecap="round"><g transform="rotate(-90 100 100)">${rings.join("")}</g>
-    <path fill="#fff" d="M100 81Q102 98 119 100Q102 102 100 119Q98 102 81 100Q98 98 100 81"/></svg>
-    <ol>${top.map((key,i)=>`<li><i style="background:${colors[i]}"></i>${esc(label(key))}<b>${num(report.groups[key].count)}건</b></li>`).join("")}</ol></div>`;
+  const total = bin();
+  for (const key of order) merge(total, report.groups[key]);
+  const points = Array.from("월화수목금토일", (day,i): [string,number] => [day,total.days[i]]);
+  const dated = total.count - total.missing;
+  return {
+    week: `<h2>총 ${num(dated)}건</h2><small>날짜가 확인된 순위 대상 활동 · 한국 시간</small>${graph("요일별 활동",points)}`,
+    top: `<h2>가장 많이 한 활동</h2>${rankBars(report,order.slice(0,4))}`,
+  };
 }
-let sampleMarkup = "";
+let sampleMarkup: ReturnType<typeof sampleChart> | undefined;
+function showSample() {
+  if (sampleMarkup) el("sample-bars").innerHTML = app.querySelector('[data-chart="top"][aria-pressed="true"]') ? sampleMarkup.top : sampleMarkup.week;
+}
 function rankBars(r: Report, order: string[]) {
   const max = r.groups[order[0]]?.count || 1;
   return `<ol class="rank-bars">${order.map(k => {
@@ -96,7 +177,7 @@ function rankBars(r: Report, order: string[]) {
 }
 async function previewExample(id: number) {
   const box = el("sample-bars");
-  if (sampleMarkup) { box.innerHTML = sampleMarkup; return; }
+  if (sampleMarkup) { showSample(); return; }
   try {
     const res = await fetch(import.meta.env.BASE_URL + "example.zip");
     if (!res.ok) throw Error();
@@ -104,22 +185,27 @@ async function previewExample(id: number) {
     if (id !== epoch) return;
     const reader = new Worker(new URL("./worker.ts", import.meta.url), {type:"module"});
     worker = reader;
-    const fail = () => { reader.terminate(); if (id === epoch) box.textContent = "미리보기를 불러올 수 없습니다."; };
+    const fail = () => { reader.terminate(); if (id === epoch) { worker = undefined; box.textContent = "미리보기를 불러올 수 없습니다."; } };
     reader.onerror = fail;
     reader.onmessage = ({data}) => {
       if (data.error) { fail(); return; }
       if (!data.report || id !== epoch) return;
       const report: Report = data.report, order = ranking(report.groups);
       sampleMarkup = sampleChart(report, order);
-      box.innerHTML = sampleMarkup;
+      showSample();
       reader.terminate();
       worker = undefined;
     };
     reader.postMessage(blob);
   } catch { if (id === epoch) box.textContent = "미리보기를 불러올 수 없습니다."; }
 }
-async function run(file: File | null, demo: boolean) {
+async function run(file: File | null, demo: boolean, destination = "overview") {
   worker?.terminate();
+  dispose?.();
+  dispose = undefined;
+  const importer = el("importer");
+  if (importer instanceof HTMLDialogElement) importer.close();
+  importer?.remove();
   const id = ++epoch;
   app.innerHTML = `<div class="loading-screen"><section class="loading" aria-labelledby="loading-title">
     <svg class="loading-chart" viewBox="0 0 120 80" aria-hidden="true">
@@ -128,10 +214,10 @@ async function run(file: File | null, demo: boolean) {
         <rect x="37" y="40" width="12" height="20" rx="5" fill="#ee98b7"/>
         <rect x="54" y="19" width="12" height="41" rx="5"/>
         <rect x="71" y="30" width="12" height="30" rx="5" fill="#db578c"/>
-        <path d="M99 5q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M16 47q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7"/>
+
       </g>
     </svg>
-    <h1 id="loading-title">활동 리포트를 만들고 있어요</h1>
+    <h1 id="loading-title">활동 기록 분석 중</h1>
     <p>${file ? "내 ZIP 파일 · " + size(file.size) : "예시 ZIP 파일"}</p>
     <div class="loading-info">
       <span role="status" id="status">파일 목록 확인 중…</span>
@@ -139,18 +225,15 @@ async function run(file: File | null, demo: boolean) {
     </div>
     <progress id="progress" aria-label="ZIP 파일 처리 진행률"></progress>
     <div class="loading-footer">
-      <small><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
-      </svg>이 브라우저에서만 처리돼요.</small>
       <button id="cancel">취소</button>
     </div>
   </section></div>`;
   el("cancel").focus({preventScroll:true});
   window.scrollTo(0,0);
-  el("cancel").onclick = () => { home(); el("choose").focus(); };
+  el("cancel").onclick = () => { openImporter(); el("choose").focus(); };
   function fail(message: string) {
     if (id !== epoch) return;
-    home();
+    openImporter();
     el("error").textContent = message;
     el(demo ? "demo" : "choose").focus();
   }
@@ -167,6 +250,19 @@ async function run(file: File | null, demo: boolean) {
     });
     worker.onerror = () =>
       fail("분석을 마치지 못했습니다. 파일을 다시 선택해 주세요.");
+    let done = 0, total = 0;
+    let frame: number | undefined;
+    function renderProgress() {
+      frame = undefined;
+      if (id !== epoch) return;
+      const p = el<HTMLProgressElement>("progress");
+      p.max = total;
+      p.value = done;
+      el("percent").textContent = Math.floor(100 * done / total) + "%";
+      el("status").textContent = done === total
+        ? "리포트 정리 중…"
+        : `파일 ${num(done)} / ${num(total)}개 처리`;
+    }
     worker.onmessage = ({ data }) => {
       if (id !== epoch) return;
       if (data.error) {
@@ -177,18 +273,18 @@ async function run(file: File | null, demo: boolean) {
         worker?.terminate();
         worker = undefined;
         if (!data.report.files.length) { fail("ZIP이 비어 있습니다. 다른 파일을 선택해 주세요."); return; }
-        result(data.report, demo, source);
+        result(data.report, demo, source, destination);
         return;
       }
-      const p = el<HTMLProgressElement>("progress");
-      const { done, total } = data;
-      if (!total) return;
-      p.max = total;
-      p.value = done;
-      el("percent").textContent = Math.floor(100 * done / total) + "%";
-      el("status").textContent = done === total
-        ? "리포트 정리 중…"
-        : `파일 ${num(done)} / ${num(total)}개 처리`;
+      if (!data.total) return;
+      done = data.done;
+      total = data.total;
+      if (done === total) {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        renderProgress();
+      } else if (frame === undefined) {
+        frame = requestAnimationFrame(renderProgress);
+      }
     };
     worker.postMessage(source);
   } catch {
@@ -214,18 +310,7 @@ function months(b: Bin): [string, number][] {
   }
   return values;
 }
-function periodPanel(r: Report) {
-  const comparison = comparePeriods(r.groups);
-  if (!comparison) return '<section class="panel" id="changes"><h2>기간별 활동 변화</h2><p>날짜가 있는 순위 대상 활동의 첫날부터 마지막 날까지 이틀 이상이어야 두 기간을 비교할 수 있습니다.</p></section>';
-  const { length, start, priorEnd, middle, end, rows } = comparison;
-  const prior = rows.reduce((sum, v) => sum + v.prior, 0);
-  const recent = rows.reduce((sum, v) => sum + v.recent, 0);
-  const signed = (v: number) => (v > 0 ? "+" : "") + num(v);
-  const leading = rows.filter(v => v.change !== 0 && Math.sign(v.change) === Math.sign(recent - prior));
-  const leaders = leading.filter(v => v.change === leading[0]?.change);
-  return `<section class="panel" id="changes"><h2>기간별 활동 변화</h2><p>직전 ${length}일(${start} ~ ${priorEnd}) ${num(prior)}건 → 최근 ${length}일(${middle} ~ ${end}) ${num(recent)}건</p><h3>전체 ${signed(recent - prior)}건${leaders.length ? " · " + (recent > prior ? "증가" : "감소") + " 폭이 가장 큰 활동은 " + leaders.map(v => esc(label(v.key))).join(", ") : ""}</h3><div class="tablewrap"><table><thead><tr><th>활동</th><th>ZIP의 첫 기록일</th><th>직전 ${length}일</th><th>최근 ${length}일</th><th>증감(건)</th></tr></thead><tbody>${rows.map(v => `<tr><td>${esc(label(v.key))}</td><td>${v.first}</td><td>${num(v.prior)}</td><td>${num(v.recent)}</td><td>${signed(v.change)}</td></tr>`).join("")}</tbody></table></div><p>순위 대상 활동의 마지막 기록일을 기준으로 계산합니다. 0건은 ZIP에서 발견된 기록이 없다는 뜻입니다. 활동마다 내보내기에 포함된 기간이 다를 수 있습니다.</p></section>`;
-}
-function result(r: Report, demo: boolean, source: Blob) {
+function result(r: Report, demo: boolean, source: Blob, destination: string) {
   const order = ranking(r.groups),
     keys = Object.keys(r.groups).sort((a, b) =>
       label(a).localeCompare(label(b), "ko"),
@@ -243,22 +328,107 @@ function result(r: Report, demo: boolean, source: Blob) {
   }
   const statuses = new Map<string, number>();
   for (const f of r.files) statuses.set(f.status, (statuses.get(f.status) || 0) + 1);
-  app.innerHTML = `<div class="resulthead"><h1 tabindex="-1">활동 리포트</h1><small><b>${demo ? "예시 데이터" : "내 ZIP"}</b> ${Number.isFinite(all.first) ? stamp(all.first) + " – " + stamp(all.last) + " (한국 시간)" : "날짜 확인 불가"}</small><button id="again">처음으로</button></div>
- <nav class="views" aria-label="리포트 메뉴"><button type="button" data-view="overview" aria-pressed="true">${icon("chart")}내 활동</button><button type="button" data-view="social" aria-pressed="false">${icon("people")}계정 · DM</button><button type="button" data-view="records" aria-pressed="false">${icon("list")}활동 내역</button><button type="button" data-view="files" aria-pressed="false">${icon("folder")}파일 내역</button></nav>
+  const ranked = bin();
+  for (const k of order) merge(ranked,r.groups[k]);
+  const period = Number.isFinite(all.first) ? stamp(all.first)+" – "+stamp(all.last)+" (한국 시간)" : "날짜 확인 불가";
+  orderConversations(r.social);
+  const dmRows=dmStats(r.social).rows;
+  const playables=playableFiles(r.files);
+  const mediaTopic=r.details.topics.find(t=>t.id==="media");
+  const sampling=new AbortController();
+  const pending="영상 화면과 소리는 추가 분석 중이라 이 시점에 저장한 요약에는 재생 정보만 포함됩니다.";
+  if (mediaTopic && playables.length) mediaTopic.notes.push(pending);
+  function snapshot(days:number,omitLast:boolean) {
+    const pair=comparePeriods(r.groups,days,omitLast);
+    return {days,omitLast,pair,rows:dmRows,rooms:pair?compareRooms(r.social,dmRows,pair):[]};
+  }
+  let current=snapshot(28,false);
+  app.innerHTML = workspace(demo,period) + `
  <div id="overview">
- <nav class="shortcuts" aria-label="내 활동 바로가기"><button data-to="ranking">전체 순위 ↓</button><button data-to="changes">기간 비교 ↓</button><button data-to="timing">시간 분석 ↓</button></nav>
+ ${dashboard(ranked,r)}
+ <div class="brief-entry"><div><small id="brief-range"></small><strong id="brief-lead"></strong><small data-av hidden></small></div><button data-route="brief">종합 분석 ${glyph("arrow-right")}</button></div>
+ <div class="overview-lists">
+ <section><div class="row"><h2>상위 활동</h2><button data-route="analysis">전체 순위 ${glyph("chevron-right")}</button></div>
+ ${order.length?rankBars(r,order.slice(0,5)):"<p>순위에 포함할 활동이 없습니다.</p>"}</section>
+ <section><div class="row"><h2>최근 대화</h2><button data-route="dm">전체 대화 ${glyph("chevron-right")}</button></div><div id="recent"></div></section>
+ </div>
+ <div class="deep-entry"><button id="show-topics">심층 분석 ${glyph("arrow-right")}</button><span>분석 주제 ${num(r.details.topics.length)}개 · JSON ${num(r.details.sources.length)}개</span><button id="check-scope">분석 범위 확인 ${glyph("chevron-right")}</button></div>
+ <details class="scope"><summary>활동 수 집계 기준 · ${Object.keys(activities).length}종</summary><p>${Object.values(activities).map(esc).join(" · ")}</p><p>활동한 날은 이 중 날짜가 확인된 기록을 기준으로 셉니다. DM과 대화방 수는 전체 대화를 기준으로 합니다.</p></details>
+ </div><div id="analysis" hidden>
+ <nav class="analysis-tabs" aria-label="활동 분석 항목">
+   <button data-to="brief">종합 분석</button><button data-to="ranking">전체 순위</button><button data-to="changes">기간 비교</button><button data-to="timing">시간 분석</button>
+ </nav>
+ <div class="brief-tools" id="brief-tools" hidden>
+   <label>비교 기간 <select id="brief-days">${[7,14,28,90].map(n=>'<option value="'+n+'" '+(n===28?'selected':'')+'>'+n+'일씩</option>').join("")}</select></label>
+   <label><input id="omit-last" type="checkbox">마지막 날 제외</label>
+   <button type="button" id="save-brief" aria-describedby="save-note">HTML 저장</button>
+ </div>
+ <div id="brief" hidden><p id="save-note">기간 선택은 상단 비교에 적용됩니다. 저장 파일에는 날짜와 집계 결과가 포함되며 이름, 대화 원문, 첨부파일은 빠집니다.</p><small id="av-brief" data-av hidden></small><div id="brief-body"></div></div>
+ <div id="ranking">
  <section class="verdict"><small>${winners.length ? "활동 순위 · " + (winners.length > 1 ? "공동 " : "") + "1위" : "활동 순위"}</small><h2>${winners.length ? winners.map((k) => esc(label(k))).join(" · ") : "순위를 낼 활동이 없습니다"} ${peak ? `<em>${winners.length > 1 ? "각 " : ""}${num(peak)}건</em>` : ""}</h2></section>
- <div class="highlights"><section class="panel"><h2>상위 활동</h2>${order.length ? rankBars(r,order.slice(0,5)) : "<p>순위에 포함할 활동이 없습니다.</p>"}<p>순위 대상 활동 중 건수 기준</p></section>
- <section class="panel"><h2>활동 시간대</h2>${winners.length > 1 ? `<label>공동 1위 활동 <select id="winner">${opts(winners)}</select></label>` : ""}<div id="peak-hours"></div></section></div>
- <section class="panel" id="ranking"><h2>활동 순위</h2><ol class="ranks">${order.map((k) => `<li><span>${order.findIndex((v) => r.groups[v].count === r.groups[k].count) + 1}위</span> ${esc(label(k))}<b>${num(r.groups[k].count)}건</b></li>`).join("") || "<li>순위에 포함할 활동이 없습니다.</li>"}</ol><p>내보내기에 포함된 기록 기준입니다. 받은 DM, 광고 노출, 로그인, 팔로워 목록 등은 파일 내역의 기록별 통계에서 확인할 수 있습니다.</p></section>
 
- ${periodPanel(r)}
+ <div class="ranking-layout">
+ <section><h2>활동 순위</h2><ol class="activity-ranks">${order.map((k) => {
+   const count = r.groups[k].count;
+   const rank = order.findIndex(v=>r.groups[v].count===count)+1;
+   return `<li><button data-activity="${esc(k)}" aria-label="${rank}위 ${esc(label(k))} ${num(count)}건 시간 분석"><small>${rank}위</small><span>${esc(label(k))}</span><i><u style="width:${100*count/peak}%"></u></i><b>${num(count)}건</b>${glyph("chevron-right")}</button></li>`;
+ }).join("") || "<li>순위에 포함할 활동이 없습니다.</li>"}</ol>
+ <p>활동을 선택하면 해당 기록의 시간 분석을 볼 수 있습니다. 광고 노출·로그인·팔로워 등 순위 밖 기록은 <button class="deep-plain" id="more-topics">심층 분석</button>에서 확인할 수 있습니다.</p></section>
+  <section class="panel top-hours"><h2>활동 시간대</h2>${winners.length > 1 ? `<label>공동 1위 활동 <select id="winner">${opts(winners)}</select></label>` : ""}<div id="peak-hours"></div></section>
+</div></div>
+ <div class="brief" id="changes" hidden></div>
  <section class="panel" id="timing"><div class="row"><h2>활동 시간 분석</h2><label>기록 선택 <select id="group"><option value="">전체 기록(계정 정보 포함)</option>${opts(keys)}</select></label></div><p id="period"></p><div id="pattern"></div><div id="charts"></div></section>
- </div><div id="records" class="panel" hidden></div><div id="social" hidden></div><div id="files" hidden><section class="panel"><h2>처리한 파일 ${num(r.files.length)}개</h2><div class="actions status-list">${[["",r.files.length] as const,...statuses].map(([status,n]) => `<button data-status="${esc(status)}" aria-pressed="${!status}">${esc(status || "전체")} · ${num(n)}개</button>`).join("")}</div></section><details class="panel"><summary>기록별 통계 · ${num(keys.length)}종</summary><div class="stats">${keys.map((k) => `<div>${esc(label(k))}<b>${num(r.groups[k].count)}건</b></div>`).join("")}</div><p>계정 정보와 설정은 내보내기의 기록 항목 단위로 집계합니다. DM 방향은 프로필 이름 또는 여러 대화에 유일하게 공통된 참여자로 추정합니다.</p></details>
+ </div><div id="deep" hidden><button class="deep-plain" id="back-brief" hidden>← 종합 분석으로 돌아가기</button></div><div id="records" class="panel" hidden></div><div id="social" hidden></div><div id="files" hidden><section class="panel"><h2>처리한 파일 ${num(r.files.length)}개</h2><div class="actions status-list">${[["",r.files.length] as const,...statuses].map(([status,n]) => `<button data-status="${esc(status)}" aria-pressed="${!status}">${esc(status || "전체")} · ${num(n)}개</button>`).join("")}</div></section><details class="panel"><summary>기록별 통계 · ${num(keys.length)}종</summary><div class="stats">${keys.map((k) => `<div>${esc(label(k))}<b>${num(r.groups[k].count)}건</b></div>`).join("")}</div><p>계정 정보와 설정은 내보내기의 기록 항목 단위로 집계합니다. DM 방향은 프로필 이름 또는 여러 대화에 유일하게 공통된 참여자로 추정합니다.</p></details>
  <section class="panel"><h2>파일 유형과 용량</h2><p>압축 해제 기준 · 총 ${num(r.files.length)}개 · ${size(r.files.reduce((s, f) => s + f.size, 0))}</p><div class="stats">${[...types].map(([k, v]) => `<div>${esc(k)}<b>${num(v.count)}개</b><small>${size(v.bytes)}</small></div>`).join("")}</div></section>
  <section class="panel" id="file-results"><div class="row"><h2>파일 처리 결과</h2><button id="reset-files">필터 초기화</button></div><div class="filters"><label>파일 경로 검색 <input type="search" id="search" placeholder="경로 검색"></label><label>파일 유형 <select aria-label="파일 유형" id="type"><option value="">모든 유형</option>${opts([...types.keys()], (k) => k)}</select></label><label>처리 상태 <select id="state" aria-label="처리 상태"><option value="">모든 처리 상태</option>${opts([...new Set(r.files.map((f) => f.status))], (k) => k)}</select></label></div><div class="tablewrap"><table><thead><tr><th>경로</th><th>유형</th><th>용량</th><th>처리 결과</th><th>기록</th></tr></thead><tbody id="rows"></tbody></table></div><div class="pager"><button id="prev">이전</button><span id="page" role="status"></span><button id="next">다음</button></div></section></div>`;
-  for (const button of app.querySelectorAll<HTMLButtonElement>("[data-to]")) {
-    button.onclick = () => jump(el(button.dataset.to!));
+  const analysisTabs = app.querySelectorAll<HTMLButtonElement>("[data-to]");
+  const barCharts = observeCharts(app);
+  function drawComparison() {
+    const {pair,rooms,omitLast,days}=current;
+    el("brief-range").textContent=pair?"직전 "+pair.length+"일과 최근 "+pair.length+"일 · "+pair.start+" ~ "+pair.end:"전체 기록";
+    el("brief-lead").textContent=headline(r,rooms);
+    el("brief-body").innerHTML=renderBrief(r,current);
+    el("changes").innerHTML="<h2>기간별 활동 변화</h2>"+
+      (pair && pair.length<days?"<p>전체 기간에 맞춰 "+pair.length+"일씩 비교합니다.</p>":"")+
+      (omitLast?"<p>마지막 기록일을 제외했습니다.</p>":"")+
+      periodBlock(pair,rooms,true)+privateRoomTable(rooms);
+  }
+  function updateComparison() {
+    current=snapshot(Number(el<HTMLSelectElement>("brief-days").value),el<HTMLInputElement>("omit-last").checked);
+    drawComparison();
+    barCharts.refresh();
+  }
+  el("brief-days").onchange=el("omit-last").onchange=updateComparison;
+  el("save-brief").onclick=()=>{
+    const file=new Blob([savedReport(r,current,briefStyle,demo)],{type:"text/html;charset=utf-8"});
+    const url=URL.createObjectURL(file);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=(demo?"예시 ":"")+"인스타그램 활동 분석"+(current.pair?" "+current.pair.end:"")+".html";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+  };
+  drawComparison();
+  function selectAnalysis(id:string) {
+    el("brief-tools").hidden=id!=="brief" && id!=="changes";
+    el("save-brief").hidden=id!=="brief";
+    for (const button of analysisTabs) {
+      const selected = button.dataset.to===id;
+      el(button.dataset.to!).hidden = !selected;
+      button.setAttribute("aria-pressed", String(selected));
+    }
+  }
+  selectAnalysis("brief");
+  for (const button of analysisTabs) button.onclick = () => selectAnalysis(button.dataset.to!);
+  for (const button of app.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
+    button.onclick = () => {
+      el<HTMLSelectElement>("group").value = button.dataset.activity!;
+      charts();
+      selectAnalysis("timing");
+      jump(el("group"));
+    };
   }
   function jump(target: HTMLElement) {
     if (!(target instanceof HTMLButtonElement)) target.tabIndex = -1;
@@ -274,58 +444,166 @@ function result(r: Report, demo: boolean, source: Blob) {
     el("peak-hours").innerHTML = graph(esc(label(key)) + " · 건", points) + `<p>한국 시간 · 날짜 확인 ${num(b.count-b.missing)}건</p>`;
   }
   peakHours();
-  if (el("winner")) el("winner").onchange = peakHours;
+  if (el("winner")) el("winner").onchange = () => { peakHours(); barCharts.refresh(); };
   const viewer = recordViewer(el("records"), source, r.files, r.social.conversations);
-  const closeSocial = socialPanel(r.social, viewer.photo);
+  const social = socialPanel(r.social, viewer.photo, () => switchView("dm",false));
+  const details=detailsPanel(el("deep"),r,([id,row],trigger)=>openRecord(r.files[id].path,trigger,row),
+    path=>{
+      const index=r.social.conversations.findIndex(c=>c.path===path);
+      if (index>=0) social.openRoom(index);
+    });
+  if (mediaTopic && playables.length) {
+    const messages=app.querySelectorAll<HTMLElement>("[data-av]");
+    const progress=(done:number)=>{
+      for (const el of messages) {
+        el.hidden=false;
+        el.textContent="영상 화면과 소리 분석 중 · "+done+" / "+playables.length+"개";
+      }
+    };
+    progress(0);
+    void sampleMedia(playables,viewer.read,sampling.signal,progress).then(items=>{
+      if (sampling.signal.aborted) return;
+      mediaTopic.notes=mediaTopic.notes.filter(n=>n!==pending);
+      addSamples(mediaTopic,items);
+      details.refreshMedia();
+      updateSampleSummary(el("brief-body"),r);
+      const missed=items.filter(e=>(e.file.type==="영상" && !e.picture)||(e.soundExpected && !e.sound)).length;
+      for (const el of messages) {
+        el.dataset.finished="true";
+        el.textContent="영상·음성 "+items.length+"개 중 "+(items.length-missed)+"개 측정 완료"+(missed?" · 일부 측정 불가 "+missed+"개":"");
+      }
+    }).catch(()=>{
+      if (sampling.signal.aborted) return;
+      mediaTopic.notes=mediaTopic.notes.filter(n=>n!==pending);
+      mediaTopic.notes.push("브라우저에서 화면이나 소리 측정을 완료하지 못했습니다.");
+      for (const el of messages) el.textContent="영상·음성 추가 측정을 완료하지 못했습니다.";
+      details.refreshMedia();
+      updateSampleSummary(el("brief-body"),r);
+    });
+  }
+  function showDeep(page:string,file?:number) {
+    switchView("deep",false);
+    details.show(page,file);
+  }
+  let briefTrigger:HTMLButtonElement|undefined;
+  el("brief-body").onclick=event=>{
+    const target=(event.target as HTMLElement).closest("button");
+    if (!target) return;
+    if (target.dataset.scroll) jump(el(target.dataset.scroll));
+    if (target.hasAttribute("data-compare")) {
+      selectAnalysis("changes");
+      jump(el("brief-days"));
+    }
+    if (target.dataset.insight) {
+      briefTrigger=target;
+      switchView("deep",false);
+      el("back-brief").hidden=false;
+      if (target.dataset.insight==="audit") details.show("audit");
+      else details.topic(target.dataset.insight);
+      el("back-brief").focus({preventScroll:true});
+    }
+  };
+  el("back-brief").onclick=()=>{
+    switchView("analysis");
+    selectAnalysis("brief");
+    if (briefTrigger?.isConnected) jump(briefTrigger);
+  };
+  el("changes").onclick=event=>{
+    const button=(event.target as HTMLElement).closest<HTMLButtonElement>("[data-change-room]");
+    if (button) social.openRoom(Number(button.dataset.changeRoom));
+  };
+  el("show-topics").onclick=el("more-topics").onclick=()=>showDeep("topic");
+  el("check-scope").onclick=()=>showDeep("audit");
+  mountTrend(ranked);
   const menus = app.querySelectorAll<HTMLButtonElement>("[data-view]");
-  const nav = app.querySelector<HTMLElement>(".views")!;
+  const recent = el("recent");
+  r.social.conversations.slice(0,5).forEach((room,index)=>{
+    const button = document.createElement("button");
+    const title = room.title || room.members.join(", ") || "이름 없는 대화";
+    button.innerHTML = `<span aria-hidden="true">${esc(Array.from(title)[0])}</span><strong>${esc(title)}</strong><small>${num(room.messages.length)}건</small>${glyph("chevron-right")}`;
+    button.onclick = () => social.openRoom(index);
+    recent.append(button);
+  });
+  if (!recent.children.length) recent.textContent = "대화 기록이 없습니다.";
   const back = document.createElement("button");
   back.className = "back-link";
   back.hidden = true;
   el("records").prepend(back);
-  function switchView(view: string) {
+  let active = "overview";
+  function switchView(view:string, activate=true) {
+    active = view;
+    if (view!=="deep" && view!=="records") el("back-brief").hidden=true;
     for (const item of menus) {
-      const selected = item.dataset.view === view;
-      item.setAttribute("aria-pressed", String(selected));
-      el(item.dataset.view!).hidden = !selected;
+      item.setAttribute("aria-pressed", String(item.dataset.view === view));
     }
-    if (view !== "records") {
+    for (const key of ["overview","analysis","deep","social","records","files"]) {
+      el(key).hidden = key !== (view==="dm"?"social":view);
+    }
+    const title = sections.find(s=>s[0]===view)![1];
+    const heading = el("page-name");
+    if (heading.textContent !== title) {
+      const name = document.createElement("span");
+      name.textContent = title;
+      heading.replaceChildren(name);
+    }
+    if (activate && (view==="dm"||view==="social")) social.show(view==="dm"?"dm":"account");
+    if (view==="deep" && activate) details.start();
+    if (view === "records") { if (activate) viewer.start(); }
+    else {
       for (const media of app.querySelectorAll<HTMLMediaElement>("#records video, #records audio")) media.pause();
       back.hidden = true;
       back.onclick = null;
     }
-    const heading = nav.previousElementSibling!;
-    if (heading.getBoundingClientRect().bottom < 0) window.scrollBy(0, heading.getBoundingClientRect().bottom);
+    app.scrollTop = 0;
+    window.scrollTo(0,0);
+    heading.focus({preventScroll:true});
   }
-  for (const menu of menus) {
-    menu.onclick = () => {
-      switchView(menu.dataset.view!);
-      if (menu.dataset.view === "records") viewer.start();
+  for (const menu of menus) menu.onclick = () => {
+    const view=menu.dataset.view!;
+    switchView(view,active!==view);
+  };
+  for (const link of app.querySelectorAll<HTMLButtonElement>("[data-route]")) {
+    link.onclick=()=>{
+      const route=link.dataset.route!;
+      const target=route==="rooms"?"dm-rank":route;
+      switchView(route==="rooms" || route==="dm" ? "dm":"analysis");
+      if (target==="dm-rank") jump(el(target));
+      else if (target!=="dm") selectAnalysis(target==="analysis"?"ranking":target);
     };
   }
-  function openRecord(path: string, trigger: HTMLElement) {
-    const origin = el("files").hidden ? "social" : "files";
-    const position = window.scrollY;
-    switchView("records");
-    back.textContent = origin === "files" ? "← 파일 목록으로" : "← 대화로 돌아가기";
+  function openRecord(path: string, trigger: HTMLElement, record?:number) {
+    const origin = active;
+    const position = app.scrollTop || window.scrollY;
+    switchView("records",false);
+    back.textContent = origin === "files" ? "← 파일 목록으로" : origin==="deep" ? "← 심층 분석으로" : "← 대화로 돌아가기";
     back.hidden = false;
     back.onclick = () => {
-      switchView(origin);
+      switchView(origin,false);
+      app.scrollTop = position;
       window.scrollTo(0, position);
       trigger.focus({preventScroll:true});
     };
     jump(back);
-    viewer.open(path);
+    viewer.open(path,record);
   }
   app.addEventListener("open-attachment", attachment);
+  const stopTracking = trackSelection(app);
   function attachment(event: Event) {
     openRecord((event as CustomEvent<string>).detail, event.target as HTMLElement);
   }
-  el("again").onclick = () => {
+  dispose = () => {
+    stopTracking();
+    barCharts.close();
+    sampling.abort();
     app.removeEventListener("open-attachment", attachment);
-    closeSocial();
+    social.close();
     viewer.close();
-    home();
+  };
+  el("again").onclick = openImporter;
+  el("leave").onclick = () => {
+    dispose?.();
+    dispose = undefined;
+    openImporter();
     el("choose").focus();
   };
   function charts() {
@@ -345,6 +623,7 @@ function result(r: Report, demo: boolean, source: Blob) {
     if (!Number.isFinite(b.first)) {
       el("period").textContent = `한국 시간 · 총 ${num(b.count)}건 · 날짜 확인 불가`;
       el("charts").replaceChildren();
+      barCharts.refresh();
       return;
     }
     el("charts").innerHTML =
@@ -357,9 +636,11 @@ function result(r: Report, demo: boolean, source: Blob) {
         "시간대별",
         b.hours.map((v, i) => [i + "시", v]),
       );
+    barCharts.refresh();
   }
   el("group").onchange = charts;
   charts();
+  const fieldFiles=new Map(r.details.sources.map(s=>[r.files[s.file].path,s.file]));
   let page = 0;
   function table() {
     const val = (id: string) => el<HTMLInputElement>(id).value;
@@ -379,7 +660,7 @@ function result(r: Report, demo: boolean, source: Blob) {
       .slice(page * 40, page * 40 + 40)
       .map(
         (f) =>
-          `<tr><td><button data-open-path="${esc(f.path)}">${esc(f.path)}</button></td><td>${esc(f.type)}</td><td>${size(f.size)}</td><td>${esc(f.status)}</td><td>${num(f.count)}건</td></tr>`,
+          `<tr><td><button data-open-path="${esc(f.path)}">${esc(f.path)}</button></td><td>${esc(f.type)}</td><td>${size(f.size)}</td><td>${esc(f.status)}${f.detail?" · "+esc(f.detail.format):""}</td><td>${fieldFiles.has(f.path)?`<button data-field-file="${fieldFiles.get(f.path)}">${num(f.count)}건 · 필드</button>`:f.type==="기록"?num(f.count)+"건":"—"}</td></tr>`,
       )
       .join("");
     if (!filtered.length) el("rows").innerHTML = '<tr><td colspan="5">조건에 맞는 파일이 없습니다.</td></tr>';
@@ -405,6 +686,8 @@ function result(r: Report, demo: boolean, source: Blob) {
   el("rows").onclick = event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-open-path]");
     if (button) openRecord(button.dataset.openPath!, button);
+    const field=(event.target as HTMLElement).closest<HTMLButtonElement>("[data-field-file]");
+    if (field) showDeep("field",Number(field.dataset.fieldFile));
   };
   el("prev").onclick = () => {
     page--;
@@ -428,7 +711,6 @@ function result(r: Report, demo: boolean, source: Blob) {
     wrap.setAttribute("role","region");
     wrap.setAttribute("aria-label", wrap.closest("section")!.querySelector("h2")!.textContent + " 표");
   }
-  app.querySelector<HTMLElement>("h1")!.focus({preventScroll:true});
-  window.scrollTo(0, 0);
+  switchView(destination==="account"?"social":destination);
 }
-home();
+openImporter();

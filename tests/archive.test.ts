@@ -6,12 +6,15 @@ import { analyze } from "../src/archive.ts";
 import { ranking } from "../src/model.ts";
 
 test("가상 ZIP의 공동 1위, 분할 기록, DM 방향, KST 자정과 날짜 누락", async () => {
+  const updates: number[][] = [];
   const r = await analyze(
     new Blob([
       await readFile(new URL("../public/example.zip", import.meta.url)),
     ]),
+    (done, total) => updates.push([done, total]),
   );
   assert.equal(r.files.length, 30);
+  assert.deepEqual(updates, Array.from({ length: 31 }, (_, i) => [i, 30]));
   const photos = r.files.filter(f => f.type === "사진");
   assert.equal(photos.length, 12);
   const attachments = r.social.conversations.flatMap(c => c.messages.flatMap(m => m.attachments || []));

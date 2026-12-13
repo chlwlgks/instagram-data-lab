@@ -1,3 +1,5 @@
+import type { FileDetails } from "./insights/media.ts";
+import type { Details } from "./insights/index.ts";
 import { interaction, type Interaction } from "./interactions.ts";
 import { activities, category } from "./catalog.ts";
 export type Bin = {
@@ -11,6 +13,7 @@ export type Bin = {
   last: number;
 };
 export type Item = {
+  detail?: FileDetails;
   recordTime?: number;
   path: string;
   size: number;
@@ -19,9 +22,9 @@ export type Item = {
   count: number;
 };
 type Follow = { name: string; time: number };
-export type Conversation = { memberAccounts?: {name:string; username:string}[]; title: string; members: string[]; messages: { sender: string; time: number; body: string; attachments?: string[] }[] };
+export type Conversation = { path?:string; memberAccounts?: {name:string; username:string}[]; title: string; members: string[]; messages: { sender: string; time: number; body: string; attachments?: string[] }[] };
 export type Social = { interactions?: Interaction[]; ownerNames: string[]; followers?: Follow[]; following?: Follow[]; conversations: Conversation[] };
-export type Report = { social: Social; groups: Record<string, Bin>; files: Item[] };
+export type Report = { details: Details; social: Social; groups: Record<string, Bin>; files: Item[] };
 export const bin = (): Bin => ({
   count: 0,
   missing: 0,
@@ -79,7 +82,8 @@ export function timestamp(r: Row) {
     r.media?.[0]?.creation_timestamp,
   ];
   const t = values.find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
-  return t ? Number(t) * 1000 : NaN;
+  const ms = Number(t) * 1000;
+  return Number.isFinite(new Date(ms+32400000).getTime()) ? ms : NaN;
 }
 export function decoded(v: unknown) {
   if (typeof v !== "string") return "";
@@ -130,7 +134,7 @@ function messageBody(m: Row) {
     if (!obj(r)) continue;
     const time = timestamp(r);
     const when = Number.isFinite(time) ? new Date(time + 32400000).toISOString().slice(0, 19).replace("T", " ") + " KST" : "";
-    parts.push(["[반응]", decoded(r.actor), decoded(r.reaction) || decoded(r.sticker_reaction) || "스티커", when].filter(Boolean).join(" "));
+    parts.push(["[반응]", decoded(r.actor), decoded(r.reaction) || decoded(r.sticker_reaction) || (r.sticker_reaction ? "스티커" : "종류 미상"), when].filter(Boolean).join(" "));
   }
   return parts.filter(Boolean).join("\n") || "[본문 없음]";
 }
@@ -155,7 +159,7 @@ export class Analyzer {
     )
       collectProfile(d, this.aliases);
     if (obj(d) && Array.isArray(d.messages)) {
-      const thread = path.slice(0, path.lastIndexOf("/"));
+      const thread = path.split("/").slice(0,-1).join("/");
       if (!this.threads.has(thread))
         this.threads.set(
           thread,
@@ -167,7 +171,7 @@ export class Analyzer {
         );
       let conversation = this.conversations.get(thread);
       if (!conversation) {
-        conversation = { title: "", members: [], messages: [] };
+        conversation = { path:thread, title: "", members: [], messages: [] };
         this.conversations.set(thread, conversation);
         this.social.conversations.push(conversation);
       }

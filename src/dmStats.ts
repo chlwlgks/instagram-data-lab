@@ -9,6 +9,11 @@ export function messageDirection(sender: string, owners: ReadonlySet<string>) {
 const dayMs = 86400000;
 const localDay = (time: number) => Math.floor((time + 32400000) / dayMs);
 export const dayLabel = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
+// All room links, rankings and period comparisons share this one index order.
+export function orderConversations(s:Social) {
+  for (const c of s.conversations) c.messages.sort((a,b) => (b.time || 0) - (a.time || 0));
+  s.conversations.sort((a,b) => (b.messages[0]?.time || 0) - (a.messages[0]?.time || 0));
+}
 export function dmStats(s: Social, period = 0) {
   const self = new Set(s.ownerNames);
   let end = -Infinity;
@@ -35,7 +40,7 @@ export function dmStats(s: Social, period = 0) {
     }
     const others = [...identities].filter(([k]) => !self.has(k));
     const ownPresent = [...identities.keys()].some(k => self.has(k));
-    const kind = others.length >= 3 || (ownPresent && others.length >= 2) ? "group"
+    const kind:"direct"|"group"|"unknown" = others.length >= 3 || (ownPresent && others.length >= 2) ? "group"
       : ownPresent && others.length === 1 ? "direct" : "unknown";
     const name = (kind === "direct" ? others[0][1] : c.title) || c.members.join(", ") || "이름 없는 대화방";
     const days = [...dates.keys()].sort((a,b) => a-b);

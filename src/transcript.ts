@@ -1,4 +1,5 @@
 import { messageDirection } from "./dmStats";
+import { closeDialog, showDialog } from "./motion";
 import type { Conversation } from "./model";
 
 type Message = Conversation["messages"][number];
@@ -27,11 +28,11 @@ function enlarge(button: HTMLButtonElement, url: string, filename: string) {
   const save = dialog.querySelector("a")!;
   save.href = url;
   save.download = filename;
-  dialog.querySelector("button")!.onclick = () => dialog.close();
-  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+  dialog.querySelector("button")!.onclick = () => closeDialog(dialog);
+  dialog.onclick = event => { if (event.target === dialog) closeDialog(dialog); };
   dialog.onclose = () => dialog.remove();
   button.after(dialog);
-  dialog.showModal();
+  showDialog(dialog);
 }
 
 function photoPreviews(stream: HTMLElement, lookup: PhotoLookup) {
@@ -140,15 +141,9 @@ function messageRow(message: Message, older: Message | undefined, owners: Readon
   return row;
 }
 
-export function showTranscript(root: HTMLElement, newestFirst: Message[], owners: ReadonlySet<string>, empty: string, photo: PhotoLookup) {
-  const status = document.createElement("p");
-  status.className = "chat-status";
-  status.setAttribute("role", "status");
-  root.replaceChildren(status);
-  if (!newestFirst.length) {
-    status.textContent = empty;
-    return;
-  }
+export function showTranscript(root: HTMLElement, newestFirst: Message[], owners: ReadonlySet<string>, photo: PhotoLookup) {
+  root.replaceChildren();
+  if (!newestFirst.length) return;
   const stream = document.createElement("div");
   stream.className = "chat-stream";
   stream.tabIndex = 0;
@@ -158,7 +153,6 @@ export function showTranscript(root: HTMLElement, newestFirst: Message[], owners
   for (let i = newestFirst.length - 1; i >= 0; i--) {
     stream.append(messageRow(newestFirst[i], newestFirst[i + 1], owners, previews.attach));
   }
-  status.textContent = `메시지 ${newestFirst.length.toLocaleString("ko-KR")}건`;
   root.append(stream);
   requestAnimationFrame(() => { stream.scrollTop = stream.scrollHeight; });
   return previews.close;

@@ -1,4 +1,8 @@
-import { ZipReader, BlobReader, TextWriter, configure } from "@zip.js/zip.js";
+import { parseExport } from "./insights/fields.ts";
+import { generate, readData } from "./insights/index.ts";
+import { inspectFile } from "./insights/media.ts";
+import type { Data } from "./insights/core.ts";
+import { ZipReader, BlobReader, TextWriter, Uint8ArrayWriter, configure } from "@zip.js/zip.js";
 import { Parser } from "htmlparser2";
 import { Analyzer, add, type Report, type Item } from "./model.ts";
 import { category } from "./catalog.ts";
@@ -36,27 +40,6 @@ const formats: Record<string, string[]> = {
     "odt",
   ],
 };
-function sniff(b: Uint8Array) {
-  const s = String.fromCharCode(...b);
-  if (
-    (b[0] === 255 && b[1] === 216) ||
-    (b[0] === 137 && s.slice(1, 4) === "PNG") ||
-    s.startsWith("GIF8") ||
-    s.slice(8, 12) === "WEBP" ||
-    /ftyp(heic|heif|mif1|avif)/.test(s)
-  )
-    return "사진";
-  if (
-    s.includes("ftypM4A") ||
-    s.startsWith("OggS") ||
-    s.startsWith("ID3") ||
-    s.includes("WAVE")
-  )
-    return "음성";
-  if (s.includes("ftyp")) return "영상";
-  if (s.startsWith("%PDF")) return "문서";
-  return "기타";
-}
 function html(text: string, path: string, a: Analyzer) {
   let depth = 0,
     start = -1,
@@ -106,6 +89,7 @@ export async function analyze(
   progress: (done: number, total: number) => void = () => {},
 ): Promise<Report> {
   const reader = new ZipReader(new BlobReader(blob));
+  const data:Data[]=[];
   const a = new Analyzer(),
     files: Item[] = [];
   try {
@@ -135,41 +119,35 @@ export async function analyze(
           const raw = await e.getData(new TextWriter(), {
             checkSignature: true,
           });
-          const n =
-            ext === "json"
-              ? a.json(path, JSON.parse(raw.replace(/^\uFEFF/, "")))
-              : html(raw, path, a);
+          let n:number|null;
+          if (ext==="json") {
+            const value=parseExport(raw);
+            const detail=readData(files.length,path,value);
+            data.push(detail);
+            n=a.json(path,value);
+          } else n=html(raw,path,a);
           row.status = n === null ? "미지원 구조" : "기록 분석";
           row.count = n ?? 0;
-        } else if (!ext) {
-          const head = new Uint8Array(32);
-          let used = 0;
-          await e.getData(
-            new WritableStream<Uint8Array>({
-              write(chunk) {
-                const part = chunk.subarray(0, 32 - used);
-                head.set(part, used);
-                used += part.length;
-              },
-            }),
-            { checkSignature: true },
-          );
-          row.type = sniff(head);
-          row.status = row.type === "기타" ? "유형 미확인" : "내용 식별";
+        } else {
+          const bytes = await e.getData(new Uint8ArrayWriter(), {checkSignature:true});
+          const {info,type}=await inspectFile(bytes as Uint8Array<ArrayBuffer>,ext||"",row.type);
+          row.type=type;
+          row.detail=info;
+          row.status=info.note ? "일부 분석" : "첨부 분석";
         }
       } catch {
         row.status = "읽기 오류";
       }
       files.push(row);
-      if (files.length % 16 === 0 || files.length === entries.length)
-        progress(files.length, entries.length);
+      progress(files.length, entries.length);
     }
     a.finish();
     for (const file of files) {
       const time = a.mediaTimes.get(file.path);
       if (time) file.recordTime = time;
     }
-    return { groups: a.groups, files, social: a.social };
+    const details=generate(data,files,a.social);
+    return { groups: a.groups, files, social: a.social, details };
   } finally {
     await reader.close();
   }

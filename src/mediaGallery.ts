@@ -1,6 +1,7 @@
 import { orderFiles } from "./recordOrder";
 import type { ThumbnailCache } from "./thumbnailCache";
 import { icon } from "./icons";
+import { closeDialog, showDialog } from "./motion";
 import type { Conversation, Item } from "./model";
 
 export function sectionFor(file: Item) {
@@ -70,10 +71,11 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
     if (url) URL.revokeObjectURL(url);
     url = "";
   }
-  async function show(i: number) {
+  async function show(i: number, initial = false) {
     if (!items[i]) return;
     release();
     const ticket = generation, file = items[i];
+    stage.dataset.direction = initial ? "open" : i > current ? "next" : "previous";
     current = i;
     prev.disabled = i === 0;
     next.disabled = i === items.length - 1;
@@ -106,7 +108,7 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
       if (generation === ticket) stage.textContent = "파일을 열 수 없습니다. 파일 내역에서 처리 결과를 확인하세요.";
     }
   }
-  close.onclick = () => dialog.close();
+  close.onclick = () => closeDialog(dialog);
   prev.onclick = () => void show(current-1);
   next.onclick = () => void show(current+1);
   dialog.onclose = () => { if (!dialog.open) release(); };
@@ -129,8 +131,8 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
     open(files: Item[], i: number) {
       items = files;
       details.open = false;
-      dialog.showModal();
-      void show(i);
+      showDialog(dialog);
+      void show(i, true);
     },
     dispose() { dialog.close(); release(); dialog.remove(); },
   };

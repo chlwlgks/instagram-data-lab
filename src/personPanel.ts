@@ -48,6 +48,7 @@ export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number
     relation.textContent=!h ? "DM 표시 이름만 확인된 대화방입니다."
       : [social.followers ? (a?.follower?"나를 팔로우함":"팔로워 목록에 없음"):"팔로워 목록 미확인",social.following?(a?.following?"내가 팔로우함":"팔로잉 목록에 없음"):"팔로잉 목록 미확인"].join(" · ");
     const grid=document.createElement("div");grid.className="person-metrics";
+    if (document.activeElement !== query) grid.classList.add("person-enter");
     function metric(label:string,value:string,detail:string){
       const section=document.createElement("div"), name=document.createElement("small"), count=document.createElement("strong"), note=document.createElement("p");
       name.textContent=label;count.textContent=value;note.textContent=detail;

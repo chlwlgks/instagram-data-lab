@@ -1,0 +1,201 @@
+/* Layout, hit targets and final values are the same with motion disabled. */
+@keyframes rise {
+  from { opacity:0; translate:0 var(--rise, 9px); }
+}
+@keyframes appear { from { opacity:0; } }
+@keyframes settle {
+  from { opacity:0; scale:.965; translate:0 7px; }
+}
+@keyframes from-side {
+  from { opacity:0; translate:var(--offset, 16px) 0; }
+}
+@keyframes grow-up { from { transform:scaleY(0); } }
+@keyframes grow-across { from { transform:scaleX(0); } }
+@keyframes trace {
+  from { clip-path:inset(-4px 100% -4px -4px); }
+  to { clip-path:inset(-4px); }
+}
+@keyframes mark {
+  from { opacity:0; scale:.4; }
+}
+@keyframes dialog-out { to { opacity:0; } }
+
+/* Keep offset measurements relative to the group even if the OS motion
+   preference changes while the report is open. */
+:is(.rail nav,.segment,.analysis-tabs,.subnav,.record-tabs,.preview-head [role=group]) {
+  position:relative; isolation:isolate;
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out:cubic-bezier(.2,.78,.24,1);
+    --ease-move:cubic-bezier(.22,.64,.26,1);
+    --ease-pop:cubic-bezier(.22,1.38,.42,1);
+    --enter:rise 280ms var(--ease-out) backwards;
+    --fade:appear 190ms ease-out backwards;
+  }
+
+  /* Opening a ZIP and entering the workspace. */
+  .import-heading, section#importer .landing, section#importer .sample-actions { animation:var(--enter); }
+  section#importer .landing { animation-delay:55ms; }
+  section#importer .sample-actions { animation-delay:110ms; }
+  :is(.import-heading,.brand) rect {
+    transform-box:fill-box; transform-origin:bottom;
+    animation:grow-up 420ms var(--ease-pop) 90ms backwards;
+  }
+  :is(.import-heading,.brand) rect:first-of-type { animation-delay:165ms; }
+  .dropzone .icon { transition:translate 220ms var(--ease-out), rotate 220ms var(--ease-out); }
+  .dragging .dropzone .icon { translate:0 -6px; rotate:-7deg; }
+  .dragging .dropzone { border-color:var(--accent); }
+  #error:not(:empty), .loading, #sample-options, .media-top-link { animation:var(--enter); }
+  .loading progress::-webkit-progress-value { transition:width 120ms linear; }
+  .loading progress::-moz-progress-bar { transition:width 120ms linear; }
+  .rail, .toolbar { animation:var(--fade); }
+  #page-name span { display:block; --rise:6px; animation:var(--enter); }
+  .summary-grid button, .trend, .brief-entry, .overview-lists { animation:var(--enter); }
+  .summary-grid button:nth-child(2) { animation-delay:35ms; }
+  .summary-grid button:nth-child(3) { animation-delay:70ms; }
+  .summary-grid button:nth-child(4) { animation-delay:105ms; }
+  .trend { animation-delay:75ms; }
+  .brief-entry { animation-delay:115ms; }
+  .overview-lists { animation-delay:145ms; }
+  #overview > :is(.deep-entry,.scope) { animation:var(--fade); animation-delay:145ms; }
+
+  /* One highlight per navigation group, including keyboard and linked navigation. */
+  [data-tracked]::before {
+    content:""; position:absolute; left:0; top:0; z-index:-1; pointer-events:none;
+    width:var(--tab-width); height:var(--tab-height);
+    transform:translate(var(--tab-x),var(--tab-y));
+  }
+  [data-tracked="move"]::before {
+    transition:transform 255ms var(--ease-move), width 255ms var(--ease-move);
+  }
+  .rail nav[data-tracked]::before { background:#453442; border-radius:8px; }
+  :is(.segment,.preview-head) [aria-pressed=true],
+  .rail nav[data-tracked] [aria-pressed=true] { transition-property:color; }
+  .segment[data-tracked]::before,.preview-head [data-tracked]::before {
+    border-radius:6px; background:white; box-shadow:0 1px 4px #2015321c;
+  }
+  .segment[data-tracked] button, .preview-head [data-tracked] button,
+  .rail nav[data-tracked] button[aria-pressed=true] { background:transparent; box-shadow:none; }
+  :is(.analysis-tabs,.subnav,.record-tabs)[data-tracked]::before {
+    /* Clip a full-width line so old coordinates never widen a shrinking tab bar. */
+    width:100%; height:2px; top:calc(var(--tab-height) - 2px); background:var(--accent);
+    transform:translateY(var(--tab-y));
+    clip-path:inset(0 calc(100% - var(--tab-x) - var(--tab-width)) 0 var(--tab-x));
+  }
+  :is(.analysis-tabs,.subnav,.record-tabs)[data-tracked="move"]::before {
+    transition:clip-path 255ms var(--ease-move), transform 255ms var(--ease-move);
+  }
+  :is(.analysis-tabs,#social .subnav,#records .record-tabs)[data-tracked] button {
+    border-bottom-color:transparent; background:transparent;
+  }
+  .rail [aria-pressed=true] .icon { animation:mark 265ms var(--ease-pop); }
+  @media (max-width:940px) {
+    .rail nav[data-tracked]::before {
+      background:var(--accent); height:3px; width:24px; left:calc(var(--tab-width) / 2 - 12px);
+    }
+  }
+
+  /* Reveal a series along the x axis. Its points and label follow the line. */
+  .plot-area { --trace:460ms; --start:55ms; }
+  .plot-area:not(.exploring) svg { animation:trace var(--trace) linear var(--start) backwards; }
+  .plot-area:not(.exploring) .point i {
+    transform-origin:top left;
+    animation:mark 185ms var(--ease-pop) calc(var(--start) + var(--trace) * var(--at)) backwards;
+  }
+  .point i { transition:box-shadow 170ms, background-color 140ms; }
+  .point[aria-pressed=true] span { --rise:4px; animation:rise 145ms var(--ease-out) backwards; }
+  .plot-area:not(.exploring) .point[aria-pressed=true] span {
+    animation-delay:calc(var(--start) + var(--trace) * var(--at) + 35ms);
+  }
+
+  /* Animate the fills, keeping labels, values and axes at their final positions. */
+  .chart-pending :is(.bar i, li u, li i > b) { opacity:0; }
+  :is(.chart-visible,#sample-bars) .bar i {
+    transform-origin:bottom;
+    animation:grow-up 455ms var(--ease-out) var(--lag,0ms) backwards;
+  }
+  .chart-visible li u, .chart-visible li i > b, #sample-bars .rank-bars u {
+    transform-origin:left;
+    animation:grow-across 480ms var(--ease-out) var(--lag,0ms) backwards;
+  }
+  :is(.chart-visible,#sample-bars) :is(.bar,li):nth-child(2) { --lag:30ms; }
+  :is(.chart-visible,#sample-bars) :is(.bar,li):nth-child(3) { --lag:60ms; }
+  :is(.chart-visible,#sample-bars) :is(.bar,li):nth-child(4) { --lag:90ms; }
+  :is(.chart-visible,#sample-bars) :is(.bar,li):nth-child(n+5) { --lag:120ms; }
+
+  /* Transition panels as units. Long tables and chat rows have no per-item animation. */
+  .analysis-tabs, #social .subnav, .record-tabs, .brief-tools, .deep-select, .deep-fields,
+  .record-filters, .gallery-tools, .deep-field-info, .brief-intro, .deep-audit,
+  #ranking .verdict, #changes > h2, #timing > .row, .deep-heading {
+    --rise:6px; animation:var(--enter);
+  }
+  .brief-change, .deep-numbers, .ranking-layout, .deep-body, .deep-shield, #pattern,
+  #account-rank, #person-summary, #dm-history, #dm-rank, #files > .panel,
+  [data-list], .media-grid, .media-list, .source-focus { animation:var(--fade); }
+  .brief-change strong, .deep-numbers strong, .dm-leader strong {
+    display:inline-block; --rise:5px; animation:var(--enter);
+  }
+  .person-enter > div { --rise:6px; animation:var(--enter); }
+  .person-enter > div:nth-child(2) { animation-delay:35ms; }
+  .person-enter > div:nth-child(3) { animation-delay:70ms; }
+  .filtering-fields :is(.deep-field-info,.deep-numbers,.deep-numbers strong,.deep-heading,.deep-body,.deep-shield) {
+    animation:none;
+  }
+  details[open] > :not(summary) { --rise:-5px; animation:rise 210ms var(--ease-out); }
+  @supports (interpolate-size:allow-keywords) and selector(details::details-content) {
+    :is(.guide,.scope,.source-path)::details-content {
+      interpolate-size:allow-keywords; block-size:0; overflow:clip;
+      transition:block-size 220ms var(--ease-move), content-visibility 220ms allow-discrete;
+    }
+    :is(.guide,.scope,.source-path)[open]::details-content { block-size:auto; }
+  }
+  #show-preview .icon { transition:transform 220ms var(--ease-move); }
+
+  /* Keep the desktop inbox fixed while the conversation changes. */
+  .thread span { transition:background-color 180ms, color 180ms, scale 180ms var(--ease-pop); }
+  .thread[aria-current] span { scale:1.05; }
+  .room-enter { --rise:8px; animation:var(--enter); }
+  @media (max-width:760px) {
+    #dm-history.room-open .conversation { --offset:22px; animation:from-side 250ms var(--ease-out); }
+    #dm-history:not(.room-open) .inbox { --offset:-16px; animation:from-side 220ms var(--ease-out); }
+    .room-enter { animation:none; }
+  }
+
+  /* Viewer and importer share native modal focus and backdrop handling. */
+  dialog[open], dialog[open]::backdrop { animation:var(--fade); }
+  dialog#importer[open], .chat-preview[open] img, .media-stage[data-direction=open] > * {
+    animation:settle 260ms var(--ease-out);
+  }
+  .media-stage { overflow:clip; }
+  .media-stage[data-direction=previous] { --offset:-24px; }
+  .media-stage[data-direction=next] { --offset:24px; }
+  .media-stage > * { animation:from-side 215ms var(--ease-out); }
+  dialog[open][data-closing], dialog#importer[open][data-closing],
+  dialog[open][data-closing]::backdrop { animation:dialog-out 145ms ease-in forwards; }
+  dialog[data-closing] { pointer-events:none; }
+  .media-grid img, .chat-photo img { animation:var(--fade); transition:scale 250ms var(--ease-out), opacity 170ms; }
+  .media-grid button::after { content:""; position:absolute; inset:0; transition:background-color 180ms; }
+
+  /* Short feedback for clicks and taps; hover gestures only on precise pointers. */
+  button, .preview-tools a, .media-top a, #records [data-content] > a {
+    transition:background-color 150ms, color 150ms, border-color 150ms, box-shadow 150ms, scale 155ms var(--ease-out);
+  }
+  input:is([type=search],[type=date]), select { transition:border-color 150ms, background-color 150ms; }
+  :is(.toolbar,.pager,.deep-pager,.preview-tools,.media-viewer,.albums,.status-list,.loading-footer) :is(button:enabled,a):active,
+  :is(#demo,#save-brief,#dismiss,.media-top-link,.deep-reveal):active { scale:.965; }
+  .dropzone:active, .media-grid button:active { scale:.987; }
+  .summary-grid :is(span,strong), #recent strong { transition:color 160ms; }
+  :is(#demo,[data-route],.deep-entry button,#recent button,.activity-ranks button,.brief-entry button,.examples button) .icon:last-child {
+    transition:translate 200ms var(--ease-out), color 150ms;
+  }
+  summary, .tablewrap td, .deep-scroll td, .brief-scroll td { transition:background-color 140ms, color 140ms; }
+  @media (hover:hover) and (pointer:fine) {
+    .dropzone:hover .icon { translate:0 -4px; rotate:-5deg; }
+    .media-grid button:hover img, .chat-photo:enabled:hover img { scale:1.035; }
+    :is(#demo,[data-route],.deep-entry button,#recent button,.activity-ranks button,.brief-entry button,.examples button):hover .icon:last-child {
+      translate:3px 0;
+    }
+  }
+}

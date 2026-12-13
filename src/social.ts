@@ -3,6 +3,7 @@ import { accountPanel } from "./accountPanel";
 import { showTranscript, type PhotoLookup } from "./transcript";
 import { messageDirection } from "./dmStats";
 import { dmPanel } from "./dmPanel";
+import { glyph } from "./glyph";
 import type { Social } from "./model";
 
 const localTime = new Intl.DateTimeFormat("sv-SE", {
@@ -11,9 +12,9 @@ const localTime = new Intl.DateTimeFormat("sv-SE", {
 });
 const stamp = (t: number) => Number.isFinite(t) ? localTime.format(t) : "시각 미상";
 
-export function socialPanel(s: Social, photo: PhotoLookup) {
+export function socialPanel(s: Social, photo: PhotoLookup, onRoom:()=>void) {
   const root = document.getElementById("social")!;
-  root.innerHTML = `<nav class="subnav" aria-label="계정 및 DM 탐색"><button data-section="person" aria-pressed="true">사람 찾기</button><button data-section="account" aria-pressed="false">계정별 교류</button><button data-section="dm" aria-pressed="false">DM</button></nav><section id="person-summary" class="panel"></section><section id="account-rank" class="panel"></section><details class="panel" id="follow-list"><summary>팔로워와 팔로잉</summary>
+  root.innerHTML = `<nav class="subnav" aria-label="계정 및 DM 탐색"><button data-section="person" aria-pressed="true">사람 찾기</button><button data-section="account" aria-pressed="false">계정별 교류</button></nav><section id="person-summary" class="panel"></section><section id="account-rank" class="panel"></section><details class="panel" id="follow-list"><summary>팔로워와 팔로잉</summary>
     <p>내보내기 당시 목록 · 시각은 한국 시간</p>
     <div class="filters"><label>관계 <select id="rel"><option value="followers">나를 팔로우한 계정</option><option value="following">내가 팔로우한 계정</option><option value="both">맞팔로우</option></select></label><label>계정 검색 <input type="search" id="handle"></label></div>
     <div id="accounts"></div></details>
@@ -30,15 +31,27 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
         </div>
         <div class="room-search">
           <input type="search" id="body" placeholder="메시지·발신자 검색" aria-label="메시지 또는 발신자 검색">
-          <input type="date" id="dmday" aria-label="날짜 (한국 시간)" title="날짜 (한국 시간)">
+          <label class="room-date" title="날짜 선택 (한국 시간)">
+            <span aria-hidden="true">${glyph("calendar-days")}<span id="day-label">날짜 선택</span></span>
+            <input type="date" id="dmday" aria-label="날짜 (한국 시간)">
+          </label>
         </div>
-        <div class="chat-tools"><button id="clear-chat" hidden>검색 초기화</button><button id="oldest">처음 ↑</button><button id="latest">최신 ↓</button></div>
+        <div class="chat-tools">
+          ${glyph("search-x")}
+          <span class="chat-status" role="status"></span>
+          <button id="clear-chat" hidden>검색 초기화</button>
+          <button id="oldest">처음 ${glyph("arrow-up")}</button>
+          <button id="latest">최신 ${glyph("arrow-down")}</button>
+        </div>
         <div id="messages"></div>
       </div>
     </section>
     <section id="dm-rank" class="panel"></section>`;
   const groups = { person: ["person-summary"], account: ["account-rank","follow-list"], dm: ["dm-rank","dm-history"] };
+  let lastAccount: "person"|"account" = "account";
   function activate(section: keyof typeof groups) {
+    if (section!=="dm") lastAccount=section;
+    root.querySelector<HTMLElement>(".subnav")!.hidden = section === "dm";
     for (const [key, ids] of Object.entries(groups)) {
       for (const id of ids) document.getElementById(id)!.hidden = key !== section;
     }
@@ -52,7 +65,7 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
       if (button.dataset.section === "dm" && current < 0 && chats.length && !mobile.matches) choose(0);
     };
   }
-  activate("person");
+  activate("account");
   const input = (id: string) => root.querySelector<HTMLInputElement>("#" + id)!;
   const select = (id: string) => root.querySelector<HTMLSelectElement>("#" + id)!;
   function listing<T>(id: string, rows: T[], empty: string, render: (row: T) => HTMLElement) {
@@ -101,8 +114,6 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
   select("rel").onchange = input("handle").oninput = accounts;
   accounts();
   const chats = s.conversations;
-  for (const c of chats) c.messages.sort((a,b) => (b.time || 0) - (a.time || 0));
-  chats.sort((a,b) => (b.messages[0]?.time || 0) - (a.messages[0]?.time || 0));
   const owners = new Set(s.ownerNames);
   const history = root.querySelector<HTMLElement>("#dm-history")!;
   const list = root.querySelector<HTMLElement>("#threads")!;
@@ -114,6 +125,10 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
     rank.scrollIntoView();
   };
   const heading = root.querySelector<HTMLElement>("#room-name")!;
+  const tools = history.querySelector<HTMLElement>(".chat-tools")!;
+  const status = tools.querySelector<HTMLElement>(".chat-status")!;
+  const dayLabel = history.querySelector<HTMLElement>("#day-label")!;
+  const reset = tools.querySelector<HTMLButtonElement>("#clear-chat")!;
   const mobile = matchMedia("(max-width: 760px)");
   const title = (i: number) => chats[i].title || chats[i].members.join(", ") || "대화방";
   let current = -1;
@@ -123,10 +138,15 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
     if (!c) return;
     const q = input("body").value.trim().toLowerCase(), day = input("dmday").value;
     const matches = c.messages.filter(m => (!day || stamp(m.time).startsWith(day)) && (!q || m.body.toLowerCase().includes(q) || m.sender.toLowerCase().includes(q)));
-    root.querySelector<HTMLElement>("#clear-chat")!.hidden = !q && !day;
-    for (const button of root.querySelectorAll<HTMLButtonElement>("#oldest,#latest")) button.disabled = !matches.length;
+    dayLabel.textContent = day ? day.replaceAll("-", ".") : "날짜 선택";
+    dayLabel.parentElement!.classList.toggle("selected", !!day);
+    reset.hidden = !q && !day;
+    tools.classList.toggle("empty", !matches.length);
+    status.textContent = matches.length
+      ? `${reset.hidden ? "메시지" : "검색 결과"} ${matches.length.toLocaleString("ko-KR")}건`
+      : reset.hidden ? "메시지가 없습니다." : "조건에 맞는 메시지가 없습니다.";
     release?.();
-    release = showTranscript(root.querySelector("#messages")!, matches, owners, c.messages.length ? "조건에 맞는 메시지가 없습니다." : "메시지가 없습니다.", photo);
+    release = showTranscript(root.querySelector("#messages")!, matches, owners, photo);
   }
   function choose(index: number) {
     history.classList.add("room-open");
@@ -138,9 +158,11 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
       root.querySelector("#members")!.textContent = "참여자 · " + (chats[index].members.join(", ") || "정보 없음");
       input("body").value = input("dmday").value = "";
       messages();
+      // Only room changes animate. Filtering a transcript keeps it stationary.
+      history.querySelector(".chat-stream")?.classList.add("room-enter");
     }
     if (mobile.matches) {
-      history.scrollIntoView({block:"start"});
+      history.scrollIntoView({block:"nearest"});
       heading.focus({preventScroll:true});
     }
   }
@@ -177,10 +199,11 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
     root.querySelector("#room-count")!.textContent = count.toLocaleString("ko-KR");
     list.scrollTop = 0;
   }
-  root.querySelector<HTMLButtonElement>("#clear-chat")!.onclick = () => {
+  reset.onclick = () => {
     input("body").value = input("dmday").value = "";
     messages();
-    input("body").focus();
+    if (matchMedia("(pointer: fine)").matches) input("body").focus({preventScroll:true});
+    else heading.focus({preventScroll:true});
   };
   for (const button of root.querySelectorAll<HTMLButtonElement>("#oldest,#latest")) {
     button.onclick = () => {
@@ -189,7 +212,13 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
     };
   }
   input("member").oninput = threads;
-  input("body").oninput = input("dmday").oninput = messages;
+  const dayInput = input("dmday");
+  // Keep the calendar label on pointer focus, but expose native date segments for typing.
+  dayInput.onkeydown = event => {
+    if (event.key !== "Escape") dayInput.classList.add("editing");
+  };
+  dayInput.onblur = () => dayInput.classList.remove("editing");
+  input("body").oninput = dayInput.oninput = messages;
   threads();
   root.querySelector<HTMLButtonElement>("#back-to-list")!.onclick = () => {
     history.classList.remove("room-open");
@@ -201,17 +230,25 @@ export function socialPanel(s: Social, photo: PhotoLookup) {
   }
   mobile.addEventListener("change", wideLayout);
   function openRoom(index:number) {
+    onRoom();
     activate("dm");
     input("member").value = input("body").value = input("dmday").value = "";
     threads();
     if (index === current) messages();
     choose(index);
     buttons[index].scrollIntoView({block:"nearest"});
-    history.scrollIntoView({block:"start"});
+    history.scrollIntoView({block:"nearest"});
     heading.focus({preventScroll:true});
   }
   const selectPerson = personPanel(document.getElementById("person-summary")!, s, openRoom);
   accountPanel(document.getElementById("account-rank")!, s, handle => { activate("person"); selectPerson(handle); });
   dmPanel(document.getElementById("dm-rank")!, s, openRoom);
-  return () => { mobile.removeEventListener("change", wideLayout); release?.(); };
+  return {
+    openRoom,
+    show(section:"dm"|"account") {
+      activate(section==="account"?lastAccount:section);
+      if(section==="dm" && current<0 && chats.length && !mobile.matches) choose(0);
+    },
+    close() { mobile.removeEventListener("change", wideLayout); release?.(); }
+  };
 }

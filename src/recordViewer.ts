@@ -1,3 +1,4 @@
+import { records, parseExport, type Json as Value } from "./insights/fields";
 import { thumbnailCache } from "./thumbnailCache";
 import { byTime, orderFiles } from "./recordOrder";
 import { gallery, mediaViewer, references, sectionFor } from "./mediaGallery";
@@ -6,7 +7,6 @@ import { BlobReader, BlobWriter, TextWriter, ZipReader } from "@zip.js/zip.js";
 import { category, label } from "./catalog";
 import { decoded, timestamp, type Item, type Conversation } from "./model";
 
-type Value = null | boolean | number | string | Value[] | { [key: string]: Value };
 const fieldNames: Record<string, string> = {
   Search: "검색어", Time: "시각", timestamp: "시각", timestamp_ms: "메시지 시각",
   creation_timestamp: "생성 시각", timestamp_value: "시각", title: "이름", href: "링크",
@@ -31,20 +31,6 @@ function describe(value: Value, key = "", prefix = ""): string[] {
   const field = key === "value" && prefix ? "" : (Object.hasOwn(fieldNames,key) ? fieldNames[key] : decoded(key));
   return [[prefix, field, text].filter(Boolean).join(" · ")];
 }
-function records(data: Value): Value[] {
-  if (Array.isArray(data)) return data;
-  if (data && typeof data === "object") {
-    const entries = Object.entries(data);
-    if (entries.length === 1 && Array.isArray(entries[0][1]) && !["media","label_values","string_list_data"].includes(entries[0][0]))
-      return entries[0][1];
-    if (Array.isArray(data.messages)) {
-      const {messages, ...metadata} = data;
-      return [metadata, ...messages];
-    }
-  }
-  return [data];
-}
-
 export function recordViewer(root: HTMLElement, source: Blob, files: Item[], chats: Conversation[]) {
   root.innerHTML = '<h2>활동 내역</h2><nav class="record-tabs" aria-label="활동 내역 분류"></nav><div class="record-filters"><div class="filters"><label>기록 종류 <select data-kind></select></label><label>원본 파일 <select data-source></select></label></div><details class="source-path"><summary>전체 경로 보기</summary><p></p></details></div><div data-content></div>';
   const kind = root.querySelector<HTMLSelectElement>("[data-kind]")!;
@@ -77,14 +63,14 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     };
     tabs.append(button);
   }
-  function show(section: string, target?: Item) {
+  function show(section: string, target?: Item, record?:number) {
     clear();
     for (const button of tabs.querySelectorAll("button")) {
       button.setAttribute("aria-pressed", String(section === button.dataset.sectionName));
     }
     filters.hidden = section !== "기록";
     if (section === "기록") {
-      void showRecord(target?.path || select.value);
+      void showRecord(target?.path || select.value,record);
     } else {
       media = gallery(content, sections.get(section)!, refs, read, cache);
       if (target) media.open(target);
@@ -122,7 +108,7 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     root.querySelector(".source-path summary")!.textContent = entries.length === 1
       ? "원본 · " + entries[0].path.split("/").pop() : "전체 경로 보기";
   }
-  function list(values: Value[]) {
+  function list(values: Value[], selected?:number) {
     content.innerHTML = '<label>내역 검색 <input type="search" placeholder="선택한 파일에서 검색"></label><div class="sort-row"><span data-count role="status"></span><label>정렬 <select aria-label="기록 정렬"><option value="original">원본 순서</option><option value="newest">최신순</option><option value="oldest">오래된순</option></select></label></div><small class="order-note"></small><div data-list></div><div class="pager"><button>이전</button><span></span><button>다음</button></div>';
     const input = content.querySelector("input")!;
     const rows = content.querySelector<HTMLElement>("[data-list]")!;
@@ -130,11 +116,16 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     const sort = content.querySelector("select")!;
     const note = content.querySelector<HTMLElement>(".order-note")!;
     const times = new Map<Value,number>();
-    let page = 0, matches = values;
+    let page = selected!==undefined && selected<values.length ? Math.floor(selected/20) : 0, matches = values;
     function render() {
       rows.replaceChildren();
-      for (const v of matches.slice(page*20,page*20+20)) {
+      for (const [offset,v] of matches.slice(page*20,page*20+20).entries()) {
         const item = document.createElement("article");
+        if (selected!==undefined && page*20+offset===selected) {
+          item.className="source-focus";
+          item.tabIndex=-1;
+          item.append(Object.assign(document.createElement("strong"),{textContent:"분석 원본 · "+(selected+1).toLocaleString("ko-KR")+"번째 항목"}));
+        }
         const lines = describe(v);
         const summary = document.createElement("p");
         const linked: Item[] = [];
@@ -203,6 +194,7 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     }
     const searchable = new Map<Value, string>();
     sort.onchange = input.oninput = () => {
+      selected=undefined;
       const q = input.value.trim().toLowerCase();
       matches = q ? values.filter(v => {
         if (!searchable.has(v)) searchable.set(v, describe(v).join("\n").toLowerCase());
@@ -228,6 +220,11 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     prev.onclick = () => move(-1);
     next.onclick = () => move(1);
     render();
+    const target=rows.querySelector<HTMLElement>(".source-focus");
+    if (target && !root.hidden) {
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:"start"});
+    }
   }
   async function entryFor(path: string) {
     index ??= reader.getEntries().then(entries => new Map(entries.filter(e => !e.directory).map(e => [e.filename,e])));
@@ -243,7 +240,7 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
     if (!file) return null;
     if (file.type === "사진") return () => read(path);
   }
-  function open(path: string) {
+  function open(path: string,record?:number) {
     const file = paths.get(path);
     if (!file) {
       clear();
@@ -251,9 +248,9 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
       content.textContent = "ZIP에서 해당 파일을 찾을 수 없습니다.";
       return;
     }
-    show(sectionFor(file), file);
+    show(sectionFor(file), file,record);
   }
-  async function showRecord(path: string) {
+  async function showRecord(path: string,record?:number) {
     const ticket = version;
     if (kind.value !== category(path)) { kind.value = category(path); sources(); }
     select.value = path;
@@ -265,7 +262,7 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
       if (!entry || entry.encrypted) throw Error();
       const raw = await entry.getData(new TextWriter(), {checkSignature:true});
       if (ticket !== version) return;
-      if (/\.json$/i.test(path)) list(records(JSON.parse(raw.replace(/^\uFEFF/,""))));
+      if (/\.json$/i.test(path)) list(records(parseExport(raw)),record);
       else list([raw]);
       const save = document.createElement("a");
       url = URL.createObjectURL(new Blob([raw], {type:"application/octet-stream"}));
@@ -278,5 +275,5 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
   kind.onchange = () => { sources(); void open(select.value); };
   select.onchange = () => void open(select.value);
   sources();
-  return { open, photo, start() { if (!version) show(tabs.querySelector("button")!.dataset.sectionName!); }, close() { clear(); cache.close(); void reader.close(); } };
+  return { open, photo, read, start() { if (!version) show(tabs.querySelector("button")!.dataset.sectionName!); }, close() { clear(); cache.close(); void reader.close(); } };
 }
