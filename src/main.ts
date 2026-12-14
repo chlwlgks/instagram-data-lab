@@ -154,7 +154,7 @@ async function run(file: File | null, demo: boolean) {
       <span role="status" id="status">파일 여는 중…</span>
       <strong id="percent" aria-hidden="true"></strong>
     </div>
-    <progress id="progress" aria-label="ZIP 파일 처리 진행률"></progress>
+    <progress id="progress" value="0" aria-label="ZIP 파일 처리 진행률"></progress>
     <div class="loading-footer">
       <button id="cancel">취소</button>
     </div>

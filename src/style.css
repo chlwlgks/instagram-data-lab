@@ -123,20 +123,14 @@ main:has(> .loading-screen) { padding-bottom: 0; }
 .loading progress::-webkit-progress-bar { background: transparent; }
 .loading progress::-webkit-progress-value { background: var(--accent); border-radius: inherit; }
 .loading progress::-moz-progress-bar { background: var(--accent); border-radius: inherit; }
-.loading progress:indeterminate {
-  background: linear-gradient(90deg, transparent, #e38aad, transparent) center / 48% 100% no-repeat #f6e9ef;
-}
-.loading progress:indeterminate::-moz-progress-bar { background: transparent; }
 .loading-footer { justify-content: center; margin-top: 20px; }
 .loading-footer button { flex: none; border-radius: 9px; padding-inline: 18px; font-size: 14px; border-color: var(--line); }
 @media screen and (prefers-reduced-motion: no-preference) {
   .loading-chart rect { transform-origin: center 60px; animation: chart-pulse 1.2s ease-in-out infinite; }
   .loading-chart rect:nth-child(2) { animation-delay: .15s; }
   .loading-chart rect:nth-child(3) { animation-delay: .3s; }
-  .loading progress:indeterminate { animation: scan 1.4s ease-in-out infinite alternate; }
 }
 @keyframes chart-pulse { 50% { transform: scaleY(.58); } }
-@keyframes scan { from { background-position: left; } to { background-position: right; } }
 .panel { margin:16px 0; padding:clamp(18px,3vw,30px); min-width:0; }
 .panel p { font-size: 14px; margin-top: 12px; }
 .row h2 { margin: 0; }
