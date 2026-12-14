@@ -104,7 +104,7 @@ export function distribution(parts:Selection[],fileNames:string[]) {
     const times=valid.map(ms).filter(v=>time(v)).sort((a,b)=>a-b);
     const dates=times.map(v=>time(v,10));
     table(t,"시간 범위",["가장 이른 시각","가장 늦은 시각","확인한 날짜 수","유효 시각","해석 제외"],
-      [line([time(times[0]),time(times.at(-1)!),new Set(dates).size,times.length,total-times.length])],"한국 시간입니다. 0과 잘못된 시각은 원본 값 목록에만 남깁니다.");
+      [line([time(times[0]),time(times.at(-1)!),new Set(dates).size,times.length,total-times.length])],"0과 잘못된 시각은 원본 값 목록에만 남깁니다.");
     dist(t,"월별 분포","월",times.map(month));
     dist(t,"시간대별 분포","시간",times.map(v=>hour(v)+"시"));
     dist(t,"요일별 분포","요일",times.map(v=>"일월화수목금토"[new Date(v+32400000).getUTCDay()]+"요일"));
@@ -127,11 +127,11 @@ export function distribution(parts:Selection[],fileNames:string[]) {
   }
   const kind=(v:Scalar)=>column.empty||type(v);
   const render=(v:Scalar)=>column.empty || asText(v);
-  if (!column.empty) table(t,"값별 빈도",["값","유형","횟수","비중(%)",...(stamp?["한국 시간"]:[])],
+  if (!column.empty) table(t,"값별 빈도",["값","유형","횟수","비중(%)",...(stamp?["날짜 및 시각"]:[])],
     Array.from(distinct,([v,entry])=>line([render(v),kind(v),entry.n,pct(entry.n,total),...(stamp?[time(ms(v))]:[])],entry.ref))
       .sort((a,b)=>Number(b.cells[2])-Number(a.cells[2])),
     "전체 값 기준입니다. 원본은 해당 값이 처음 등장한 항목으로 연결됩니다. 같은 값의 다른 기록은 ‘모든 출현 위치’에서 확인하세요.",2,true);
-  table(t,"모든 출현 위치",["값","유형","파일","항목 번호",...(stamp?["한국 시간"]:[])],
+  table(t,"모든 출현 위치",["값","유형","파일","항목 번호",...(stamp?["날짜 및 시각"]:[])],
     parts.flatMap(({column:c,file})=>c.values.map((v,i)=>line([render(v),kind(v),fileNames[file],c.rows[i]+1,
       ...(stamp?[time(ms(v))]:[])],[file,c.rows[i]]))),
     "같은 항목 안에 반복된 값도 모두 표시합니다. 항목 번호는 활동 내역의 원본 순서 기준입니다.",undefined,!column.empty);

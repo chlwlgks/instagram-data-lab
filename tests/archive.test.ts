@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { BlobWriter, ZipWriter, TextReader } from "@zip.js/zip.js";
+import { readDocument } from "../src/insights/documents.ts";
+import { fileTopics } from "../src/insights/files.ts";
 import { analyze } from "../src/archive.ts";
 import { ranking } from "../src/model.ts";
 
@@ -40,6 +42,9 @@ test("가상 ZIP의 공동 1위, 분할 기록, DM 방향, KST 자정과 날짜 
   assert.deepEqual(r.social.conversations[0].messages.map(m => m.body).sort(), ["그래프 같이 볼래?", "좋아! 같이 보자."].sort());
   assert.equal(r.groups.sent.count, 3);
   assert.equal(r.groups.received.count, 5);
+  const order=ranking(r.groups);
+  assert.ok(order.includes("received") && order.indexOf("received")<order.indexOf("sent"));
+  assert.ok(!order.includes("unknownDM"));
   assert.equal(r.groups.ads_viewed.count, 12);
   assert.equal(r.groups.search, undefined);
 });
@@ -76,6 +81,38 @@ test("스토리 인사이트는 게시 순위에서 분리하고 DM 반응과 �
   assert.equal(r.groups.story_insights.count, 1);
   assert.ok(!ranking(r.groups).includes("story_insights"));
   const [message] = r.social.conversations[0].messages;
-  assert.match(message.body, /\[반응\] 나 👍 2023-11-15 07:13:20 KST/);
+  assert.match(message.body, /\[반응\] 나 👍 2023-11-15 07:13:20(?:\n|$)/);
   assert.deepEqual(message.attachments, ["photos/demo.jpg"]);
+});
+
+test("인사이트 집계와 비교 기간에 ZIP 기록일 기준으로 해를 붙인다",async()=>{
+  const writer=new ZipWriter(new BlobWriter());
+  const data={organic_insights_audience:[{string_map_data:{
+    기간:{value:"11월 1일 - 1월 29일"},팔로우:{value:"10"},"팔로우 취소":{value:"2"},
+    "팔로우 델타":{value:"8월 3일 - 10월 31일 대비 +10%"},
+    "기타 델타":{value:"2022년 1월 1일 - 2022년 1월 5일 대비 --"}
+  }}]};
+  await writer.add("logged_information/past_instagram_insights/audience_insights.json",
+    new TextReader(JSON.stringify(data)),{lastModDate:new Date(2025,0,30,12)});
+  const report=await analyze(await writer.close());
+  const t=report.details!.topics.find(v=>v.id==="creator")!;
+  const period="2024년 11월 1일 ~ 2025년 1월 29일";
+  assert.ok(t.notes[0].includes(period));
+  assert.ok(t.tables[0].title.includes(period));
+  assert.equal(t.tables[0].rows[0].cells[3],"2024년 8월 3일 ~ 2024년 10월 31일 대비 +10%");
+  assert.equal(t.tables[0].rows.at(-1)!.cells[3],"2022년 1월 1일 ~ 2022년 1월 5일 대비 --");
+});
+
+test("XLSX는 저장된 값만 집계하고 수식과 관련 통계를 남기지 않는다", async () => {
+  const zip = new ZipWriter(new BlobWriter(), {useWebWorkers:false});
+  await zip.add("xl/worksheets/sheet1.xml",new TextReader(
+    '<worksheet><sheetData><row><c r="A1"><v>0</v></c><c r="B1"><f>SUM(A1,5)</f><v>5</v></c></row>'+
+    '<row><c r="C2"><f>SUM(B1,1)</f></c></row></sheetData></worksheet>'));
+  const document = await readDocument(new Uint8Array(await (await zip.close()).arrayBuffer()),"XLSX");
+  assert.deepEqual(document.sheets[0].cells,[["A1","0"],["B1","5"]]);
+  assert.equal(document.sheets[0].rows,1);
+  assert.equal(document.columns.length,2);
+  const [topic] = fileTopics([{path:"test.xlsx",type:"문서",size:1,count:0,status:"첨부 분석",detail:{format:"XLSX",document}}],[]);
+  assert.doesNotMatch(JSON.stringify([document,topic]),/수식|formula|SUM\(/i);
+  assert.ok(topic.tables.every(t=>t.rows.every(row=>row.cells.length===t.headers.length)));
 });

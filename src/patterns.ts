@@ -1,4 +1,4 @@
-import { ranking, type Bin, type Report } from "./model.ts";
+import { ownActivities, type Bin, type Report } from "./model.ts";
 
 export function concentration(b: Bin) {
   const counts = Object.values(b.dates).sort((a, b) => b - a);
@@ -14,12 +14,12 @@ export function concentration(b: Bin) {
   };
 }
 
-export function comparePeriods(groups: Report["groups"], days=28, omitLast=false) {
+export function comparePeriods(groups: Report["groups"], days=28) {
   if (!Number.isSafeInteger(days) || days<1) return null;
-  const keys = ranking(groups);
+  const keys = ownActivities(groups);
   const dates = keys.flatMap(k => Object.keys(groups[k].dates)).sort();
   if (!dates.length) return null;
-  const end = Date.parse(dates[dates.length - 1]) - (omitLast?86400000:0);
+  const end = Date.parse(dates[dates.length - 1]) - 86400000;
   const dateBack = (days: number) => new Date(end - days * 86400000).toISOString().slice(0, 10);
   const finalDate = dateBack(0);
   const span = Math.round((end - Date.parse(dates[0])) / 86400000) + 1;

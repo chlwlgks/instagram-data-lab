@@ -184,7 +184,7 @@ export function dateSummary(t:Topic,rows:Fact[],title="기록 기간과 활동�
       freq(times.map(hour)).filter(([,n],_,a)=>n===a[0][1]).map(([k])=>k+"시").join(" · ")],items[0].ref);
   });
   table(t,title,["기록","첫날","마지막 날","기록일","시각 없음","가장 잦은 시간대"],lines,
-    "한국 시간 기준입니다. 날짜가 없는 기록은 시간 비교에서 제외합니다.");
+    "날짜가 없는 기록은 시간 비교에서 제외합니다.");
 }
 export function mapped(r:Fact) {
   return Object.entries(r.raw.string_map_data || {}).map(([key,v])=>({key,value:text((v as Obj)?.value),time:seconds((v as Obj)?.timestamp)}));

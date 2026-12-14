@@ -1,5 +1,6 @@
 import { type Table, type Topic, type Cell, type Line, fmt } from "./core.ts";
 import type { Origin } from "./fields.ts";
+import { glyph } from "../glyph.ts";
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag:K,css="",content="") {
   const node=document.createElement(tag);
@@ -32,9 +33,7 @@ export function metrics(items:Topic["metrics"]) {
 }
 export type Handlers={
   open:(ref:Origin,b:HTMLElement)=>void;
-  room:(path:string)=>void;
-  field:(file:number)=>void;
-  topic:(id:string)=>void;
+  room:(path:string,b:HTMLElement)=>void;
 };
 export type Action=(s:Line,box:HTMLElement)=>void;
 const display=(value:Cell)=>typeof value==="number" ?
@@ -62,12 +61,16 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
   const heading=element("h3","",block.title);
   top.append(heading);
   root.append(top);
-  if (block.note) root.append(element("p","deep-note",block.note));
+  if (block.note) {
+    const note=element("details","deep-note");
+    note.append(element("summary","","표 설명"),element("p","",block.note));
+    root.append(note);
+  }
   const body=element("div","deep-body");
   root.append(body);
   if (block.private) {
     const hide=()=>{
-      body.replaceChildren(element("p","deep-shield","민감한 값이 포함될 수 있습니다. "+fmt(block.rows.length)+"개 행을 가렸습니다."));
+      body.replaceChildren(element("p","deep-shield","개인정보 보호를 위해 내용을 가렸습니다."));
       toggle.textContent="값 보기";
       toggle.setAttribute("aria-expanded","false");
     };
@@ -112,7 +115,7 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
       head.append(th);
       return th;
     });
-    if (hasActions) head.append(element("th","deep-actions","바로가기"));
+    if (hasActions) head.append(element("th","deep-actions","자료"));
     const hint=element("small","deep-hint","표를 옆으로 밀어 더 보기 →");
     tools.append(status,reset,search);
     frame.append(table);
@@ -152,7 +155,7 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
       columns.forEach((th,i)=>th.setAttribute("aria-sort",sort!==i?"none":ascending?"ascending":"descending"));
       reset.hidden=sort===-1;
       const pages=Math.ceil(matches.length/pageSize);
-      status.textContent=search.value?fmt(matches.length)+" / "+fmt(block.rows.length)+"행":fmt(block.rows.length)+"행";
+      status.textContent=search.value?fmt(matches.length)+" / "+fmt(block.rows.length)+"건":fmt(block.rows.length)+"건";
       previous.disabled=page===0;
       next.disabled=page+1>=pages;
       current.value=String(page+1);current.max=String(pages);
@@ -163,6 +166,7 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
         const cell=tbody.insertRow().insertCell();
         cell.colSpan=columns.length+Number(hasActions);cell.textContent="일치하는 항목이 없습니다.";
       }
+      let collapse:(()=>void)|undefined;
       for (const row of matches.slice(page*pageSize,page*pageSize+pageSize)) {
         const tr=tbody.insertRow();
         row.cells.forEach((value,i)=>{
@@ -176,10 +180,42 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
         });
         if (hasActions) {
           const td=tr.insertCell();td.className="deep-actions";
-          if (row.ref) td.append(button("원본",b=>handlers.open(row.ref!,b)));
-          if (row.media!==undefined) td.append(button("파일",b=>handlers.open([row.media!,0],b)));
-          if (row.room!==undefined) td.append(button("대화",()=>handlers.room(row.room!)));
-          custom?.(row,td);
+          const actions=element("div","row-actions");
+          if (row.ref) actions.append(button("원본",b=>handlers.open(row.ref!,b)));
+          if (row.media!==undefined) actions.append(button("파일",b=>handlers.open([row.media!,0],b)));
+          if (row.room!==undefined) actions.append(button("대화",b=>handlers.room(row.room!,b)));
+          custom?.(row,actions);
+          const rowName=display(row.cells[0]).slice(0,48);
+          for (const action of actions.querySelectorAll("button")) {
+            action.setAttribute("aria-label",action.textContent+" 보기 · "+rowName);
+          }
+          if (actions.childElementCount===1) {
+            td.append(actions.firstElementChild!);
+          } else if (actions.childElementCount>1) {
+            const toggle=button("보기",b=>{
+              const expanded=b.getAttribute("aria-expanded")==="true";
+              collapse?.();
+              if (expanded) return;
+              const line=element("tr","row-extra"),cell=line.insertCell();
+              cell.colSpan=columns.length+1;
+              cell.append(actions);
+              tr.after(line);
+              b.setAttribute("aria-expanded","true");
+              actions.scrollIntoView({block:"nearest",inline:"nearest"});
+              collapse=()=>{
+                b.setAttribute("aria-expanded","false");
+                line.remove();
+                collapse=undefined;
+              };
+            },"row-toggle");
+            toggle.insertAdjacentHTML("beforeend",glyph("chevron-right"));
+            toggle.setAttribute("aria-label","자료 보기 · "+rowName);
+            toggle.setAttribute("aria-expanded","false");
+            actions.onkeydown=event=>{
+              if (event.key==="Escape") {collapse?.();toggle.focus();}
+            };
+            td.append(toggle);
+          }
         }
       }
       hint.hidden=frame.scrollWidth<=frame.clientWidth+1;
@@ -190,34 +226,21 @@ export function grid(root:HTMLElement,block:Table,handlers:Handlers,custom?:Acti
   }
 }
 
-export function panels(root:HTMLElement,t:Topic,handlers:Handlers) {
-  const stage=element("div","deep-stage");
+export function panels(root:HTMLElement,t:Topic,handlers:Handlers,controls?:HTMLElement) {
+  if (!t.tables.length) { root.append(element("p","","표시할 데이터가 없습니다."));return; }
   const body=element("section","deep-result");
-  const nav=element("nav","deep-list");
-  nav.setAttribute("aria-label","세부 분석표");
-  const mobile=dropdown("분석표","deep-mobile");
-  const buttons:HTMLButtonElement[]=[];
-  function appendTables() {
-    for (let i=buttons.length;i<t.tables.length;i++) {
-      const block=t.tables[i];
-      mobile.select.add(new Option(block.title,String(i)));
-      const entry=button(block.title,()=>open(i));
-      entry.setAttribute("aria-pressed","false");
-      buttons.push(entry);
-      nav.append(entry);
-    }
+  const {label,select}=dropdown("분석표","table-selector");
+  (controls || root).append(label);
+  root.append(body);
+  for (const table of t.tables) select.add(new Option(table.title));
+  label.hidden=select.length<2;
+  body.classList.toggle("has-selector",!label.hidden);
+  function open(index:number) {
+    if (index<0 || !t.tables[index]) return;
+    select.selectedIndex=index;
+    grid(body,t.tables[index],handlers);
   }
-  appendTables();
-  mobile.select.onchange=()=>open(mobile.select.selectedIndex);
-  function open(i:number) {
-    buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(i===k)));
-    mobile.select.selectedIndex=i;
-    grid(body,t.tables[i],handlers);
-    if (stage.getBoundingClientRect().top<0) stage.scrollIntoView({block:"start"});
-  }
-  if (!buttons.length) { root.append(element("p","","표시할 데이터가 없습니다."));return; }
-  stage.append(nav,mobile.label,body);
-  root.append(stage);
+  select.onchange=()=>open(select.selectedIndex);
   open(0);
-  return appendTables;
+  return {selectTable:(name:string)=>open(t.tables.findIndex(table=>table.title===name))};
 }

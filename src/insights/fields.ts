@@ -25,7 +25,10 @@ export type Source = {
 
 // The second parse argument available in modern browsers preserves long identifiers.
 export function parseExport(raw: string): Json {
-  return JSON.parse(raw.replace(/^\uFEFF/, ""), function(_key, value, context?: {source?:string}) {
+  raw = raw.replace(/^\uFEFF/, "");
+  // Unsafe integer literals always contain at least 16 consecutive digits.
+  if (!/\d{16}/.test(raw)) return JSON.parse(raw);
+  return JSON.parse(raw, function(_key, value, context?: {source?:string}) {
     if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source &&
         /^-?\d+$/.test(context.source)) return context.source;
     return value;
@@ -70,24 +73,6 @@ function identify(path: string, dm: boolean) {
   return {key,kind,name};
 }
 
-// Count leaves independently of the column traversal, including false, 0, "" and null.
-// Empty collections have their own denominator and are never fabricated as scalar values.
-function countLeaves(data: Json) {
-  let expected = 0, containers = 0;
-  function count(v: Json) {
-    if (Array.isArray(v)) {
-      if (!v.length) containers++;
-      for (const item of v) count(item);
-    } else if (isObject(v)) {
-      const children = Object.values(v);
-      if (!children.length) containers++;
-      for (const item of children) count(item);
-    } else expected++;
-  }
-  count(data);
-  return {expected, containers};
-}
-
 const names: Record<string,string> = {
   messages:"메시지", participants:"참여자", sender_name:"발신자", timestamp_ms:"발송 시각",
   content:"본문", reactions:"반응", reaction:"이모지", actor:"반응자", sticker_reaction:"스티커",
@@ -112,6 +97,9 @@ export function indexFields(file: number, path: string, data: Json, items: Json[
   const dm = isObject(data) && Array.isArray(data.messages);
   const {key,kind,name} = identify(path,dm);
   const outer = wrapper(data);
+  const outerPath = outer && "/" + escapePath(decoded(outer));
+  const keysByName = new Map<string,{child:string; suffix:string; label:string; hidden:boolean}>();
+  let expected = 0, containers = 0;
   const columns = new Map<string,Omit<Column,"rows"> & {rows:number[]}>();
   function save(v: Scalar, row:number, address:string, parts:string[], field:string, empty?:Column["empty"]) {
     const id = (empty || "v") + address;
@@ -127,26 +115,34 @@ export function indexFields(file: number, path: string, data: Json, items: Json[
   }
   function visit(v: Json, row:number, address:string, parts:string[], field:string) {
     if (Array.isArray(v)) {
-      if (!v.length) save(null,row,address,parts,field,"[]");
-      v.forEach((child,i) => visit(child, (address === "" || (outer && address === "/"+escapePath(decoded(outer)))) ? i :
+      if (!v.length) { containers++; save(null,row,address,parts,field,"[]"); }
+      v.forEach((child,i) => visit(child, (address === "" || address === outerPath) ? i :
         dm && address === "/messages" ? i+1 : row, address+"[]", parts, field));
     } else if (isObject(v)) {
       const keys = Object.keys(v);
-      if (!keys.length) save(null,row,address,parts,field,"{}");
+      if (!keys.length) { containers++; save(null,row,address,parts,field,"{}"); }
       // Meta exports reuse 'value' in nested dict/vec arrays. Keep the corresponding
       // label in the column identity, including repeated labels at different depths.
       const context = decoded(v.label) || (Array.isArray(v.dict) ? decoded(v.title) : "");
       const parent = context ? address+"["+escapePath(context)+"]" : address;
       const trail = context ? [...parts,context] : parts;
       for (const rawKey of keys) {
-        const child = decoded(rawKey);
-        const next = plumbing.test(child) || (outer && !address && rawKey === outer) ? trail : [...trail,friendly(child)];
-        visit(v[rawKey],row,parent+"/"+escapePath(child),next,child);
+        let key = keysByName.get(rawKey);
+        if (!key) {
+          const child = decoded(rawKey);
+          key = {child, suffix:"/"+escapePath(child), label:friendly(child), hidden:plumbing.test(child)};
+          keysByName.set(rawKey,key);
+        }
+        const next = key.hidden || (outer && !address && rawKey === outer) ? trail : [...trail,key.label];
+        visit(v[rawKey],row,parent+key.suffix,next,key.child);
       }
-    } else save(typeof v==="string" ? decoded(v) : v,row,address,parts,field);
+    } else {
+      expected++;
+      save(typeof v==="string" ? decoded(v) : v,row,address,parts,field);
+    }
   }
   visit(data,0,"",[],"");
-  return {file,key,kind,name,records:items.length,...countLeaves(data),
+  return {file,key,kind,name,records:items.length,expected,containers,
     columns:Array.from(columns.values(), c => ({...c,rows:Uint32Array.from(c.rows)}))};
 }
 

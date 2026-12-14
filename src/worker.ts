@@ -1,9 +1,15 @@
+import { runPool } from "./attachmentPool.ts";
 import { analyze } from "./archive";
 self.onmessage = async ({ data }: { data: Blob }) => {
   try {
-    const report = await analyze(data, (done, total) =>
-      postMessage({ done, total }),
-    );
+    let last=0;
+    const report = await analyze(data, (done, total) => {
+      const now=performance.now();
+      if (!done || done===total || now-last>=50) {
+        postMessage({done,total});
+        last=now;
+      }
+    },runPool);
     postMessage({ report });
   } catch {
     postMessage({

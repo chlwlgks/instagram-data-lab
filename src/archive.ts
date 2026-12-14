@@ -1,8 +1,8 @@
 import { parseExport } from "./insights/fields.ts";
 import { generate, readData } from "./insights/index.ts";
-import { inspectFile } from "./insights/media.ts";
+import { inspectJobs, type Job } from "./attachments.ts";
 import type { Data } from "./insights/core.ts";
-import { ZipReader, BlobReader, TextWriter, Uint8ArrayWriter, configure } from "@zip.js/zip.js";
+import { ZipReader, BlobReader, TextWriter, type FileEntry, configure } from "@zip.js/zip.js";
 import { Parser } from "htmlparser2";
 import { Analyzer, add, type Report, type Item } from "./model.ts";
 import { category } from "./catalog.ts";
@@ -87,6 +87,8 @@ function html(text: string, path: string, a: Analyzer) {
 export async function analyze(
   blob: Blob,
   progress: (done: number, total: number) => void = () => {},
+  attachments: (blob:Blob, entries:FileEntry[], jobs:Job[], done:()=>void)=>Promise<void>
+    = (_,entries,jobs,done)=>inspectJobs(entries,jobs,done),
 ): Promise<Report> {
   const reader = new ZipReader(new BlobReader(blob));
   const data:Data[]=[];
@@ -95,6 +97,9 @@ export async function analyze(
   try {
     const entries = (await reader.getEntries()).filter((e) => !e.directory);
     progress(0, entries.length);
+    const records:Job[]=[], jobs:Job[]=[];
+    let completed=0;
+    const done=()=>progress(++completed,entries.length);
     for (const e of entries) {
       const path = e.filename,
         ext = path
@@ -113,40 +118,41 @@ export async function analyze(
         status: "목록 집계",
         count: 0,
       };
+      (structured?records:jobs).push({index:files.length,row,ext:ext||""});
+      files.push(row);
+    }
+    const pending=attachments(blob,entries,jobs,done);
+    // Preserve ZIP order for split conversations, ranking ties and file references.
+    for (const {row,index,ext} of records) {
+      const e=entries[index], path=row.path;
       try {
         if (e.encrypted) row.status = "암호화됨";
-        else if (structured) {
+        else {
           const raw = await e.getData(new TextWriter(), {
             checkSignature: true,
           });
           let n:number|null;
           if (ext==="json") {
             const value=parseExport(raw);
-            const detail=readData(files.length,path,value);
+            const detail=readData(index,path,value);
             data.push(detail);
             n=a.json(path,value);
           } else n=html(raw,path,a);
           row.status = n === null ? "미지원 구조" : "기록 분석";
           row.count = n ?? 0;
-        } else {
-          const bytes = await e.getData(new Uint8ArrayWriter(), {checkSignature:true});
-          const {info,type}=await inspectFile(bytes as Uint8Array<ArrayBuffer>,ext||"",row.type);
-          row.type=type;
-          row.detail=info;
-          row.status=info.note ? "일부 분석" : "첨부 분석";
         }
       } catch {
         row.status = "읽기 오류";
       }
-      files.push(row);
-      progress(files.length, entries.length);
+      done();
     }
+    await pending;
     a.finish();
     for (const file of files) {
       const time = a.mediaTimes.get(file.path);
       if (time) file.recordTime = time;
     }
-    const details=generate(data,files,a.social);
+    const details=generate(data,files,a.social,entries);
     return { groups: a.groups, files, social: a.social, details };
   } finally {
     await reader.close();

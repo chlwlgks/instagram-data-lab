@@ -32,7 +32,9 @@ function enlarge(button: HTMLButtonElement, url: string, filename: string) {
   dialog.onclick = event => { if (event.target === dialog) closeDialog(dialog); };
   dialog.onclose = () => dialog.remove();
   button.after(dialog);
-  showDialog(dialog);
+  showDialog(dialog, () => {
+    if (button.isConnected && !button.disabled) button.click();
+  });
 }
 
 function photoPreviews(stream: HTMLElement, lookup: PhotoLookup) {

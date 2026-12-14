@@ -65,8 +65,9 @@ export function merge(a: Bin, b: Bin) {
 }
 export const ranking = (g: Report["groups"]) =>
   Object.keys(g)
-    .filter((k) => Object.hasOwn(activities, k) && g[k].count)
+    .filter((k) => (Object.hasOwn(activities, k) || k === "received") && g[k].count)
     .sort((a, b) => g[b].count - g[a].count);
+export const ownActivities = (g: Report["groups"]) => ranking(g).filter(k => k !== "received");
 type Row = Record<string, any>;
 const obj = (v: unknown): v is Row =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -88,7 +89,7 @@ export function timestamp(r: Row) {
 export function decoded(v: unknown) {
   if (typeof v !== "string") return "";
   let s = v;
-  if (/[^\x00-\x7F]/.test(s) && [...s].every((c) => c.charCodeAt(0) < 256)) {
+  if (/[^\x00-\x7F]/.test(s) && !/[^\x00-\xff]/.test(s)) {
     try {
       s = new TextDecoder("utf-8", { fatal: true }).decode(
         Uint8Array.from(s, (c) => c.charCodeAt(0)),
@@ -133,7 +134,7 @@ function messageBody(m: Row) {
   for (const r of Array.isArray(m.reactions) ? m.reactions : []) {
     if (!obj(r)) continue;
     const time = timestamp(r);
-    const when = Number.isFinite(time) ? new Date(time + 32400000).toISOString().slice(0, 19).replace("T", " ") + " KST" : "";
+    const when = Number.isFinite(time) ? new Date(time + 32400000).toISOString().slice(0, 19).replace("T", " ") : "";
     parts.push(["[반응]", decoded(r.actor), decoded(r.reaction) || decoded(r.sticker_reaction) || (r.sticker_reaction ? "스티커" : "종류 미상"), when].filter(Boolean).join(" "));
   }
   return parts.filter(Boolean).join("\n") || "[본문 없음]";

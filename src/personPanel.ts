@@ -3,7 +3,7 @@ import { dayLabel } from "./dmStats";
 import { kinds, type Kind } from "./interactions";
 import type { Social } from "./model";
 
-export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number)=>void) {
+export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number, trigger:HTMLElement)=>void) {
   const {accounts,rooms,links} = peopleIndex(social);
   const handles = new Set([...accounts.keys(), ...[...links.values()].map(v=>v.account)]);
   root.innerHTML = `<h2>한 사람과의 교류</h2><div class="filters"><label>계정·대화 상대 검색 <input type="search" placeholder="사용자 이름 또는 대화방 이름" data-query></label><label>상대 선택 <select data-person></select></label></div>
@@ -38,14 +38,14 @@ export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number
   function render() {
     const card=find("[data-card]"), list=find("[data-rooms]");
     card.replaceChildren(); list.replaceChildren();
-    if(!person.value){card.textContent=items.length ? "조건에 맞는 상대가 없습니다. 검색어를 지워 전체 목록을 확인하세요." : "이 ZIP에는 확인할 수 있는 계정이나 대화방이 없습니다.";return;}
+    if(!person.value){card.textContent=items.length ? "검색 결과가 없습니다." : "계정이나 대화방이 없습니다.";return;}
     const h=person.value.startsWith("@") ? person.value.slice(1) : "";
     const a=accounts.get(h);
     const selected=rooms.filter(r=>h ? links.get(r.index)?.account===h : "#"+r.index===person.value);
     const heading=document.createElement("h3");
     heading.textContent=h?"@"+h:selected[0]?.name;
     const relation=document.createElement("p");
-    relation.textContent=!h ? "DM 표시 이름만 확인된 대화방입니다."
+    relation.textContent=!h ? "계정 미연결"
       : [social.followers ? (a?.follower?"나를 팔로우함":"팔로워 목록에 없음"):"팔로워 목록 미확인",social.following?(a?.following?"내가 팔로우함":"팔로잉 목록에 없음"):"팔로잉 목록 미확인"].join(" · ");
     const grid=document.createElement("div");grid.className="person-metrics";
     if (document.activeElement !== query) grid.classList.add("person-enter");
@@ -64,7 +64,7 @@ export function personPanel(root:HTMLElement, social:Social, openRoom:(id:number
     for(const r of selected) {
       const btn=document.createElement("button");
       btn.textContent=title(r)+" · 대화 열기";
-      btn.onclick=()=>openRoom(r.index);
+      btn.onclick=()=>openRoom(r.index, btn);
       const info=document.createElement("p");info.textContent=(links.get(r.index)?.source || "계정 미연결")+` · 대화한 날 ${r.active}일 · 서로 보낸 날 ${r.mutual}일`;
       list.append(info,btn);
     }

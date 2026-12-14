@@ -1,44 +1,20 @@
-import {glyph} from "./glyph";
-import {trendData,type Scale} from "./trend";
+import {trendData,type Scale} from "./trend.ts";
 import type {Bin,Report} from "./model";
 const num = (value:number) => value.toLocaleString("ko-KR");
-export const sections = [
-  ["overview","한눈에 보기","홈","layout-dashboard"],
-  ["analysis","활동 분석","분석","chart-no-axes-combined"],
-  ["deep","심층 분석","심층","explore"],
-  ["social","계정별 교류","교류","users"],
-  ["dm","DM 대화","DM","messages-square"],
-  ["records","활동 내역","내역","files"],
-  ["files","파일 내역","파일","folder-open"],
-] as const;
-export function workspace(demo:boolean,period:string) {
-  return `<aside class="rail">
-    <div class="brand">${glyph("chart-column-big")}<span>인스타그램 데이터 랩</span></div>
-    <nav aria-label="리포트 메뉴">${sections.map(([id,name,short,key],i) =>
-      `${i===0?"<small>리포트</small>":i===3?"<small>사람과 대화</small>":i===5?"<small>보관함</small>":""}
-      <button data-view="${id}" aria-label="${name}">${glyph(key)}<span>${name}</span><b>${short}</b></button>`).join("")}</nav>
-    <footer><small>데이터분석 전문가 특강</small></footer>
-  </aside>
-  <div class="toolbar"><span>${glyph("database")}${demo?"예시 데이터":"내 ZIP"}</span>
-    <small>${period}</small>
-    <button id="leave">리포트 닫기</button>
-    <button id="again" class="primary">${glyph("folder-open")}데이터 열기</button>
-  </div><h1 id="page-name" tabindex="-1"></h1>`;
-}
 export function dashboard(b:Bin,r:Report) {
   const chats = r.social.conversations;
   const metrics = [
-    ["활동 수", b.count, "건","analysis"],
-    ["활동한 날", Object.keys(b.dates).length,"일","timing"],
-    ["주고받은 DM",chats.reduce((s,c)=>s+c.messages.length,0),"건","dm"],
-    ["대화방",chats.length,"개","rooms"],
+    ["활동 수", b.count, "건"],
+    ["활동한 날", Object.keys(b.dates).length,"일"],
+    ["주고받은 DM",chats.reduce((s,c)=>s+c.messages.length,0),"건"],
+    ["대화방",chats.length,"개"],
   ] as const;
-  return `<section class="summary-grid" aria-label="주요 지표">${metrics.map(([name,n,unit,target]) =>
-    `<button data-route="${target}"><span>${name}${glyph("chevron-right")}</span><strong>${num(n)}</strong>${unit}</button>`).join("")}</section>
+  return `<dl class="summary-grid" aria-label="주요 지표">${metrics.map(([name,n,unit]) =>
+    `<div><dt>${name}</dt><dd><strong>${num(n)}</strong>${unit}</dd></div>`).join("")}</dl>
     <section class="trend"><div class="row"><h2>활동 추이</h2><div class="segment" role="group" aria-label="활동 추이 기준">
     <button data-scale="date">날짜별</button><button data-scale="weekday">요일별</button><button data-scale="hour">시간대별</button></div></div>
     <div id="plot"></div>
-    <div class="plot-caption"><small>순위 대상 활동 · 한국 시간${b.missing ? " · 날짜 미상 "+num(b.missing)+"건 제외" : ""}</small><button data-route="changes">기간 비교 ${glyph("arrow-right")}</button></div></section>`;
+    ${b.missing ? `<small class="plot-caption">날짜 미상 ${num(b.missing)}건 제외</small>` : ""}</section>`;
 }
 export function mountTrend(b:Bin) {
   const root = document.getElementById("plot")!;

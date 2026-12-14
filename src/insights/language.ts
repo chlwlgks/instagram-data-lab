@@ -46,10 +46,10 @@ export function expressionAnalysis(t:Topic,events:Message[]) {
       return line([names[k],values.length,median(values),values.filter(n=>n<=5).length,
         values.filter(n=>n>5 && n<=20).length,values.filter(n=>n>20 && n<=50).length,values.filter(n=>n>50).length]);
     }),"첨부·통화·공유를 제외한 본문입니다. 공백을 포함한 유니코드 코드 포인트 수로 계산합니다.");
-  if (byDirection.sent && byDirection.received) {
+  if (byDirection.sent && byDirection.received && (totals[0].sent || totals[0].received)) {
     const value=totals[0];
     t.notes.push("본문만 있는 발신 "+fmt(byDirection.sent)+"건 중 웃음 표기가 있는 비율은 "+pct(value.sent,byDirection.sent)!.toFixed(1)+
-      "%, 수신 "+fmt(byDirection.received)+"건에서는 "+pct(value.received,byDirection.received)!.toFixed(1)+"%입니다. 문자 표기만 비교한 값입니다.");
+      "%, 수신 "+fmt(byDirection.received)+"건에서는 "+pct(value.received,byDirection.received)!.toFixed(1)+"%입니다.");
   }
 }
 
@@ -73,6 +73,6 @@ export function responsePatterns(t:Topic,events:Message[]) {
     "공유, 첨부, 통화, 본문, 기타 순서에서 처음 맞는 유형으로 한 번만 분류합니다. 발신·수신 전체에 달린 반응이며 답장과는 구분합니다.",3);
   if (buckets[0].all && buckets[3].all) {
     t.notes.push("공유 메시지 "+fmt(buckets[0].all)+"건 중 "+fmt(buckets[0].reacted)+"건("+fmt(pct(buckets[0].reacted,buckets[0].all)!)+"%), 본문 메시지 "+
-      fmt(buckets[3].all)+"건 중 "+fmt(buckets[3].reacted)+"건("+fmt(pct(buckets[3].reacted,buckets[3].all)!)+"%)에 반응이 달렸습니다. 답장과 이모지 반응은 별개입니다.");
+      fmt(buckets[3].all)+"건 중 "+fmt(buckets[3].reacted)+"건("+fmt(pct(buckets[3].reacted,buckets[3].all)!)+"%)에 반응이 달렸습니다.");
   }
 }

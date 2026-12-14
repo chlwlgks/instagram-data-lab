@@ -1,44 +1,45 @@
 import { type Report } from "../model.ts";
-import { type Origin, type Source, coverage } from "./fields.ts";
-import { type Table, type Line, line, fmt, groups, sum } from "./core.ts";
-import { audit, fieldsOf, distribution, referenceSummary } from "./distribution.ts";
+import { coverage } from "./fields.ts";
+import { type Line, line, fmt, groups } from "./core.ts";
+import { audit, fieldsOf, distribution } from "./distribution.ts";
 import { type Handlers, button, element, dropdown, metrics, panels, grid } from "./grid.ts";
 
-export function detailsPanel(root:HTMLElement,r:Report,open:Handlers["open"],room:Handlers["room"]) {
+type DetailPage="topic"|"field"|"audit";
+export function detailsPanel(root:HTMLElement,r:Report,handlers:Handlers,
+  navigate:(page:DetailPage, trigger:HTMLElement)=>void) {
   const {sources,topics}=r.details;
   const files=r.files, totals=audit(r);
   const byKind=groups(sources,s=>s.kind);
   const fileNames=files.map(f=>f.path);
   const byFile=new Map(sources.map(s=>[s.file,s]));
-  let active="",topicID=topics[0]?.id||"",kind=sources.find(s=>s.key==="story_insights")?.kind||sources[0]?.kind||"";
-  const tabs=element("nav","analysis-tabs"),view=element("div","deep-view");
-  tabs.setAttribute("aria-label","심층 분석 메뉴");
-  const choices=[["topic","주제별 분석"],["field","세부 필드"],["audit","분석 범위"]];
-  const buttons=choices.map(([k,v])=>button(v,()=>show(k)));
-  tabs.append(...buttons);
-  root.append(tabs,view);
-  const handlers:Handlers={
-    open,room,
-    field:file=>show("field",file),
-    topic:id=>{topicID=id;show("topic");},
-  };
-  let refreshMedia:(()=>void)|undefined;
-  function show(page:string,file?:number) {
-    refreshMedia=undefined;
-    active=page;
-    view.replaceChildren();
-    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(choices[i][0]===page)));
-    if (page==="topic") main();
-    else if (page==="field") fieldView(file);
-    else scope();
-    if (tabs.getBoundingClientRect().top<0) {
-      root.closest("#app")?.scrollTo(0,0);
-      window.scrollTo(0,0);
-    }
+  // Keep one live view per tab. Opening an original or a related topic must
+  // not reset a table's search, sort order, page or horizontal position.
+  const views=new Map<DetailPage,HTMLElement>();
+  let chooseTopic:((id:string,table?:string)=>void)|undefined;
+  let chooseKind:((kind:string,file?:number)=>void)|undefined;
+  function show(page:DetailPage) {
+    for (const [key,view] of views) view.hidden=key!==page;
+    if (views.has(page)) return;
+    const view=element("div","deep-view");
+    views.set(page,view);
+    root.append(view);
+    if (page==="topic") main(view);
+    else if (page==="field") fieldView(view);
+    else scope(view);
   }
-  function main() {
+  function topic(id:string,trigger:HTMLElement,table?:string) {
+    navigate("topic",trigger);
+    chooseTopic?.(id,table);
+  }
+  function field(file:number,trigger:HTMLElement) {
+    const src=byFile.get(file);
+    if (!src) return;
+    navigate("field",trigger);
+    chooseKind?.(src.kind,file);
+  }
+  function main(view:HTMLElement) {
     if (!topics.length) {
-      view.append(element("p","","주제별 분석에 필요한 자료를 찾지 못했습니다."),button("분석 범위 확인",()=>show("audit")));
+      view.append(element("p","","분석할 주제가 없습니다."));
       return;
     }
     const {label,select}=dropdown("분석 주제");
@@ -49,62 +50,49 @@ export function detailsPanel(root:HTMLElement,r:Report,open:Handlers["open"],roo
       for (const t of values) g.append(new Option(t.title,t.id));
       select.append(g);
     }
-    const index=element("details","deep-index");
-    index.append(element("summary","","전체 주제 "+topics.length+"개"));
-    const list=element("div");
-    for (const [group,values] of groups(topics,t=>t.group)) {
-      const col=element("section");
-      col.append(element("h3","",group));
-      for (const t of values) {
-        const b=button(t.title,()=>{select.value=t.id;render();index.open=false;select.focus({preventScroll:true});});
-        b.dataset.topic=t.id;col.append(b);
-      }
-      list.append(col);
-    }
-    index.append(list);
-    const origin=button("관련 필드",()=>{}, "deep-plain");
-    tools.append(label,index,origin);
+    tools.append(label);
     view.append(tools,detail);
+    let tables:ReturnType<typeof panels>;
     function render() {
       const t=topics.find(v=>v.id===select.value) || topics[0];
-      topicID=t.id;
-      for (const b of list.querySelectorAll<HTMLButtonElement>("button"))
-        b.setAttribute("aria-pressed",String(b.dataset.topic===t.id));
       detail.replaceChildren();
+      tools.querySelector(".table-selector")?.remove();
       const related=Array.from(new Set(t.files.map(i=>byFile.get(i)?.kind).filter(k=>k!==undefined)));
-      origin.hidden=!related.length;
-      origin.onclick=()=>{kind=related[0];show("field");};
-      if (t.metrics.length) detail.append(metrics(t.metrics));
+      const values=t.metrics.filter(([,v])=>v!==null && v!=="");
+      if (values.length) detail.append(metrics(values));
+      if (t.id==="contacts" || t.id==="shopping" || t.id==="locations") { tables=undefined; return; }
       const notes=element("div","topic-notes");
-      const setNotes=()=>{
-        notes.hidden=!t.notes.length;
-        notes.replaceChildren(...t.notes.map(p=>element("p","",p)));
-      };
-      setNotes();
+      notes.hidden=!t.notes.length;
+      notes.append(...t.notes.map(p=>element("p","",p)));
       detail.append(notes);
-      const appendTables=panels(detail,t,handlers);
-      refreshMedia=t.id==="media"?()=>{setNotes();appendTables?.();}:undefined;
+      tables=panels(detail,t,handlers,tools);
       if (related.length) {
-        const sourceLinks=element("div","deep-links");
-        sourceLinks.append(element("strong","","관련 세부 필드"));
-        for (const key of related) sourceLinks.append(button(byKind.get(key)![0].name,()=>{kind=key;show("field");}));
-        detail.append(sourceLinks);
-        origin.onclick=()=>{sourceLinks.scrollIntoView({block:"center"});sourceLinks.querySelector("button")?.focus({preventScroll:true});};
+        const more=element("details","deep-related");
+        const list=element("div","deep-links");
+        for (const key of related) list.append(button(byKind.get(key)![0].name,b=>{
+          navigate("field",b);
+          chooseKind?.(key);
+        }));
+        more.append(element("summary","","관련 세부 필드 "+related.length+"종"),list);
+        detail.append(more);
       }
     }
-    select.value=topicID;
+    chooseTopic=(id,table)=>{
+      if (select.value!==id) {select.value=id;render();}
+      if (table) tables?.selectTable(table);
+    };
     select.onchange=render;
     render();
   }
-  function fieldView(file?:number) {
-    if (!sources.length) {view.append(element("p","","읽을 수 있는 JSON 파일이 없습니다."));return;}
-    if (file!==undefined && byFile.has(file)) kind=byFile.get(file)!.kind;
+  function fieldView(view:HTMLElement) {
+    if (!sources.length) {view.append(element("p","","세부 필드가 있는 기록이 없습니다."));return;}
+    let kind=sources.find(s=>s.key==="story_insights")?.kind||sources[0].kind;
     const tools=element("div","deep-fields");
     const section=dropdown("기록 종류"), chosen=dropdown("분석할 파일"), col=dropdown("세부 필드");
     const filter=element("label","","필드 찾기");
     const search=element("input");search.type="search";search.placeholder="이름 또는 경로";
     filter.append(search);
-    const detail=element("div"),related=element("div","deep-links");
+    const detail=element("div"),related=element("details","deep-related");
     tools.append(section.label,chosen.label,filter,col.label);
     view.append(tools,detail,related);
     for (const [key,docs] of Array.from(byKind).sort((a,b)=>a[1][0].name.localeCompare(b[1][0].name,"ko")))
@@ -121,9 +109,12 @@ export function detailsPanel(root:HTMLElement,r:Report,open:Handlers["open"],roo
       chosen.select.disabled=docs.length===1;
       const links=topics.filter(t=>docs.some(d=>t.files.includes(d.file)));
       related.replaceChildren();
+      related.hidden=!links.length;
+      related.open=false;
       if (links.length) {
-        related.append(element("strong","","관련 분석"));
-        for (const t of links) related.append(button(t.title,()=>handlers.topic(t.id)));
+        const list=element("div","deep-links");
+        related.append(element("summary","","관련 분석 "+links.length+"개"),list);
+        for (const t of links) list.append(button(t.title,b=>topic(t.id,b)));
       }
       setFile();
     }
@@ -164,27 +155,32 @@ export function detailsPanel(root:HTMLElement,r:Report,open:Handlers["open"],roo
     chosen.select.onchange=setFile;
     col.select.onchange=render;
     search.oninput=filterNames;
-    setKind(file);
+    chooseKind=(key,file)=>{
+      if (kind===key && (file===undefined ? chosen.select.selectedIndex===0 : chosen.select.value===String(file))) return;
+      section.select.value=key;
+      setKind(file);
+    };
+    setKind();
   }
-  function scope() {
+  function scope(view:HTMLElement) {
     const {expected,observed,empty,containers,checked,json,specialized,attachments,measured,failures,kinds,complete}=totals;
-    const pct=complete && expected ? (observed/expected*100).toLocaleString("ko-KR",{maximumFractionDigits:3})+"%" : "검증 보류";
     const summary=element("div","deep-audit");
-    summary.append(element("h2","","JSON 세부 값 대조 · "+pct),
-      element("p","",fmt(observed)+" / "+fmt(expected)+"개 값과 빈 배열·객체 "+fmt(empty)+" / "+fmt(containers)+"개를 확인했습니다. "+
-        "원본을 독립적으로 순회한 결과와 세부 필드에 담긴 값 수를 비교합니다. 0·거짓·빈 문자열·null을 포함합니다."));
-    if (!complete) summary.append(element("p","","읽지 못했거나 대조가 끝나지 않은 JSON이 있습니다. 수치는 확인 가능한 파일 기준입니다."));
-    summary.append(element("p","","이 비율은 JSON 값의 분석 범위입니다. 원본에 없는 정보나 사진 속 인물·사물, 영상 장면, 음성의 대화 내용까지 해석했다는 의미는 아닙니다."));
-    if (failures.length) summary.append(element("p","","분석 중 오류가 난 주제 · "+failures.join(" · ")));
-    view.append(summary,metrics([["JSON 대조",fmt(checked)+" / "+fmt(json),"개"],["주제 분석 연결",fmt(specialized)+" / "+fmt(json),"개"],
-      ["기록 종류",kinds,"종"],["첨부 형식별 분석",fmt(measured)+" / "+fmt(attachments),"개"]]));
+    summary.append(element("h2","","기록과 첨부파일"));
+    if (json && !complete) summary.append(element("p","","일부 기록이 빠졌을 수 있습니다."));
+    if (failures.length) summary.append(element("p","","분석하지 못한 주제 · "+failures.join(" · ")));
+    view.append(summary,metrics([["기록 종류",kinds,"종"],["기록 파일",files.length-attachments,"개"],["첨부파일",attachments,"개"]]));
+    const detail=element("details","deep-note");
+    detail.append(element("summary","","세부 집계"),
+      element("p","","값의 수가 일치하는 JSON "+fmt(checked)+" / "+fmt(json)+"개 · 주제별 분석에 포함된 파일 "+fmt(specialized)+"개 · 분석한 첨부파일 "+fmt(measured)+" / "+fmt(attachments)+"개"),
+      element("p","","세부 값 "+fmt(observed)+" / "+fmt(expected)+"개 · 빈 배열과 객체 "+fmt(empty)+" / "+fmt(containers)+"개"));
+    view.append(detail);
     const refInfo=topics.find(t=>t.id==="media")?.tables.find(t=>t.title==="첨부 경로와 원본 대조");
     if (refInfo) {
       const item=element("div","deep-alert");
-      item.append(element("span","",referenceSummary(refInfo.rows)),
-        button("경로 대조",()=>{handlers.topic("media");const nav=view.querySelectorAll<HTMLButtonElement>(".deep-list button");
-          Array.from(nav).find(b=>b.textContent===refInfo.title)?.click();},"deep-plain"));
-      view.append(item);
+      const missing=refInfo.rows.filter(r=>r.cells[0]==="ZIP에 없음").length;
+      if (missing) item.append(element("span","","첨부파일이 없는 기록 "+fmt(missing)+"건"));
+      item.append(button("첨부파일 연결 내역",b=>topic("media",b,refInfo.title),"deep-plain"));
+      if (missing) view.append(item); else detail.append(item);
     }
     const issues:Line[]=[];
     files.forEach((f,i)=>{
@@ -205,9 +201,9 @@ export function detailsPanel(root:HTMLElement,r:Report,open:Handlers["open"],roo
       return line([s.name,c.values,s.expected,c.empty,s.columns.length,topics.filter(t=>t.files.includes(s.file)).map(t=>t.title).join(" · ")||"필드 분석만",files[s.file].path],[s.file,0]);
     }).sort((a,b)=>Number(b.cells[1])-Number(a.cells[1]));
     const box=element("section","deep-result");view.append(box);
-    grid(box,{title:"파일별 분석 근거",headers:["기록 종류","분석한 값","원본 값","빈 구조","필드 종류","분석 주제","파일 경로"],rows,
-      note:"배열의 반복 항목은 같은 경로로 묶고, 중첩된 항목명과 제목은 구분합니다. ‘필드’에서 해당 파일의 분포와 출현 위치를 확인할 수 있습니다."},
-      handlers,(s,td)=>td.append(button("필드",()=>handlers.field(s.ref![0]))));
+    grid(box,{title:"파일별 기록",headers:["기록 종류","분석한 값","원본 값","빈 구조","필드 종류","분석 주제","파일 경로"],rows,
+      note:"같은 경로의 반복 항목은 하나의 필드로 묶습니다."},
+      handlers,(s,td)=>td.append(button("세부 필드",b=>field(s.ref![0],b))));
   }
-  return {refreshMedia:()=>refreshMedia?.(),start(){if(!active) show(topics.length?"topic":"audit");},show,topic:handlers.topic};
+  return {show,topic,field};
 }

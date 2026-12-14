@@ -122,10 +122,9 @@ export function messages(data:Data[],paths:string[],social:Social,fileMap:Map<st
   table(dm,"대화에서 반복된 단어",["단어","사용 횟수","발신","수신","방향 미확인"],
     Array.from(vocab).filter(([,v])=>sum(v)>=2).map(([k,v])=>line([k,sum(v),...v])).sort(descending),
     "본문만 있는 메시지에서 URL을 제외하고 두 글자 이상 연속된 글자를 셉니다. 두 번 이상 나온 단어를 표시합니다. 한국어 조사와 어미는 그대로 둡니다.",1,true);
-  metric(reacts,"반응",reactions.length,"건");
-  metric(reacts,"반응이 달린 메시지",new Set(reactions.map(v=>v.event)).size,"건");
-  metric(reacts,"반응 시각 확인",reactions.filter(v=>time(v.when)).length,"건");
-  metric(reacts,"공유 메시지",shares.length,"건");
+  metric(reacts,"주고받은 총 반응 수",reactions.length,"건");
+  metric(reacts,"반응을 받은 메시지 수",new Set(reactions.map(v=>v.event)).size,"건");
+  metric(reacts,"주고받은 공유 메시지 수",shares.length,"건");
   table(reacts,"대화방별 반응",["대화방","반응 달린 메시지","메시지 대비(%)","내가 남긴 반응","내 메시지에 받은 반응","스티커"],
     ties.sort(descending),"여러 반응이 달려도 메시지는 한 번만 셉니다. 내가 남긴 반응과 받은 반응은 본인 이름이 식별된 경우만 분류합니다.",1);
   table(reacts,"이모지와 스티커",["종류","반응","비중(%)","내가 남김","내 메시지에 받음","대화방","간격 표본","간격 중앙값(초)"],
@@ -158,10 +157,8 @@ export function messages(data:Data[],paths:string[],social:Social,fileMap:Map<st
 }
 
 export function reported(t:Topic,rows:Fact[]) {
-  const copies=rows.flatMap(r=>array(r.raw.messages));
-  t.notes.push("신고 "+rows.length+"건에 담긴 메시지 사본 "+copies.length+"건은 대화방의 메시지와 겹칠 수 있어 DM 총계에서 제외했습니다.");
+  t.notes.push("신고 메시지는 DM 수에 포함되지 않습니다.");
   metric(t,"신고 기록",rows.length,"건");
-  metric(t,"포함된 메시지 사본",copies.length,"건");
   table(t,"신고에 포함된 대화 범위",["신고 시각","본인이 신고","메시지 사본","발신자명","본문 있음","첨부 포함","첫날","마지막 날"],
     rows.map(r=>{
       const items=array(r.raw.messages);

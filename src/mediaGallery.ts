@@ -37,7 +37,7 @@ function album(path: string) {
 function caption(file: Item, refs: Map<string,Reference>) {
   const ref = refs.get(file.path);
   const date = file.recordTime
-    ? new Date(file.recordTime + 32400000).toISOString().slice(0,19).replace("T"," ") + " KST"
+    ? new Date(file.recordTime + 32400000).toISOString().slice(0,19).replace("T"," ")
     : "날짜 미상";
   return [album(file.path),ref?.room,ref?.sender,date].filter(Boolean).join(" · ");
 }
@@ -47,7 +47,7 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
   dialog.className = "media-viewer";
   dialog.setAttribute("aria-label", "첨부파일 보기");
   dialog.innerHTML = `<div class="media-top">
-    <span role="status"></span>
+    <span role="status" tabindex="-1" autofocus></span>
     <a hidden>원본 저장</a>
     <button aria-label="닫기">${icon("close")}</button></div>
     <div class="media-stage"></div>
@@ -105,7 +105,7 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
       media.src = url;
       stage.replaceChildren(media);
     } catch {
-      if (generation === ticket) stage.textContent = "파일을 열 수 없습니다. 파일 내역에서 처리 결과를 확인하세요.";
+      if (generation === ticket) stage.textContent = "파일을 열 수 없습니다. 파일 내역에서 상태를 확인하세요.";
     }
   }
   close.onclick = () => closeDialog(dialog);
@@ -127,13 +127,14 @@ export function mediaViewer(root: HTMLElement, read: ReadBlob, refs: Map<string,
     if (Math.abs(dx) > Math.max(55, Math.abs(dy)*1.5)) void show(current + (dx > 0 ? -1 : 1));
     start = undefined;
   };
+  function open(files: Item[], i: number) {
+    items = files;
+    details.open = false;
+    showDialog(dialog, () => open(items,current));
+    void show(i, true);
+  }
   return {
-    open(files: Item[], i: number) {
-      items = files;
-      details.open = false;
-      showDialog(dialog);
-      void show(i, true);
-    },
+    open,
     dispose() { dialog.close(); release(); dialog.remove(); },
   };
 }
@@ -223,9 +224,8 @@ export function gallery(root: HTMLElement, files: Item[], refs: Map<string,Refer
   top.textContent = "맨 위로 ↑";
   top.hidden = true;
   top.onclick = () => {
-    const tab = root.parentElement!.querySelector<HTMLButtonElement>('.record-tabs [aria-pressed="true"]')!;
-    tab.focus({preventScroll:true});
-    tab.scrollIntoView({block:"start"});
+    document.querySelector<HTMLElement>('[data-group="archive"] [aria-selected="true"]')?.focus({preventScroll:true});
+    window.scrollTo(0,0);
   };
   root.append(top);
   const visibility = new IntersectionObserver(([entry]) => {
@@ -249,9 +249,7 @@ export function gallery(root: HTMLElement, files: Item[], refs: Map<string,Refer
     matches = orderFiles(matches,sort.value);
     const missing = matches.filter(f => !f.recordTime).length;
     const chronological = sort.value === "newest" || sort.value === "oldest";
-    note.textContent = chronological && matches.length
-      ? "DM은 전송 시각, 그 외는 연결된 기록 시각 기준 (한국 시간)" + (missing ? " · 날짜 미상 " + missing.toLocaleString("ko-KR") + "개는 맨 뒤" : "")
-      : sort.value === "zip" ? "ZIP에 저장된 파일 순서" : "";
+    note.textContent = chronological && missing ? `날짜 미상 ${missing.toLocaleString("ko-KR")}개는 맨 뒤에 표시됩니다.` : "";
     count.textContent = matches.length ? kind + " " + matches.length.toLocaleString("ko-KR") + (kind === "사진" ? "장" : "개") : "조건에 맞는 파일이 없습니다.";
     const fragment = document.createDocumentFragment();
     matches.forEach((file,i) => {
@@ -279,13 +277,6 @@ export function gallery(root: HTMLElement, files: Item[], refs: Map<string,Refer
   sort.onchange = search.oninput = render;
   render();
   return {
-    open(file: Item) {
-      const i = matches.indexOf(file);
-      const button = tiles.children[i] as HTMLButtonElement;
-      button.focus({preventScroll:true});
-      button.scrollIntoView({block:"center"});
-      preview.open(matches,i);
-    },
     dispose() { visibility.disconnect(); thumbs.clear(); preview.dispose(); },
   };
 }

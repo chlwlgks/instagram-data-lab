@@ -1,4 +1,4 @@
-import { type Topic, type Fact, type Line, day, month, hour, span, time, text, line, groups, dist, freq, median, mean, numeric, pct, metric, table, array, normalized, settingRows, mapped, leafLabels, lengths, dateSummary } from "./core.ts";
+import { type Topic, type Fact, type Line, day, month, hour, span, time, text, line, groups, dist, freq, median, mean, pct, metric, table, array, normalized, settingRows, mapped, leafLabels, lengths, dateSummary } from "./core.ts";
 
 function platform(agent:string) {
   const os=/iPad/i.test(agent)?"iPadOS":/iPhone|iOS/i.test(agent)?"iOS":/Android/i.test(agent)?"Android":
@@ -25,7 +25,7 @@ export function sessions(t:Topic,rows:Fact[]) {
       lang:r.value("Language Code","언어 코드"),port:r.value("Port","포트")};
   });
   const ins=events.filter(e=>e.login), outs=events.filter(e=>!e.login);
-  const pairs:Line[]=[], durations:number[]=[];
+  const pairs:Line[]=[];
   const waiting=new Map<string,typeof events[number]>();
   for (const e of events) {
     if (e.cookie==="미확인" || !time(e.r.time)) continue;
@@ -34,16 +34,12 @@ export function sessions(t:Topic,rows:Fact[]) {
     else if (v) {
       waiting.delete(e.cookie);
       const seconds=(e.r.time-v.r.time)/1000;
-      durations.push(seconds);
       pairs.push(line([e.cookie,time(v.r.time),time(e.r.time),seconds/60,v.platform,e.platform,
         v.ip==="미확인"||e.ip==="미확인"?null:v.ip===e.ip?"동일":"다름"],v.r.ref));
     }
   }
-  if (ins.length) t.notes.push("로그인 "+ins.length+"건 중 같은 쿠키 이름의 로그아웃과 연결한 기록은 "+pairs.length+"건입니다. 나머지 "+(ins.length-pairs.length)+"건의 종료 시각을 추정하지 않았습니다. 두 기록의 간격은 화면 사용 시간이 아닙니다.");
   metric(t,"로그인",ins.length,"건");
   metric(t,"로그아웃",outs.length,"건");
-  metric(t,"연결 가능한 쌍",pairs.length,"쌍");
-  metric(t,"기록 간격 중앙값",median(durations.map(n=>n/60)),"분");
   function tab(title:string,head:string,key:(e:typeof events[number])=>string,note:string) {
     table(t,title,[head,"로그인","로그아웃","IP 수","쿠키 수","기록일","첫날","마지막 날"],
       Array.from(groups(events,key),([name,items])=>{
@@ -53,7 +49,7 @@ export function sessions(t:Topic,rows:Fact[]) {
       }).sort((a,b)=>Number(b.cells[1])-Number(a.cells[1])),note,1);
   }
   tab("접속 환경별 비교","환경",e=>e.platform,"사용자 에이전트에서 추정한 앱·운영체제입니다. 실제 기기 대수를 뜻하지 않습니다.");
-  tab("시간대별 로그인·로그아웃","시간대",e=>hour(e.r.time)?hour(e.r.time)+"시":"미상","한국 시간 기준입니다.");
+  tab("시간대별 로그인·로그아웃","시간대",e=>hour(e.r.time)?hour(e.r.time)+"시":"미상","");
   tab("접속 주소별 분포","IP 구분",e=>e.version+" "+e.ip,"동일한 IP 문자열에 같은 번호를 부여했습니다. IP로 지역이나 사람을 추정하지 않습니다.");
   tab("월별 접속","월",e=>month(e.r.time)||"미상","날짜가 확인되는 기록 기준입니다.");
   table(t,"같은 쿠키의 로그인과 로그아웃",["쿠키","로그인","로그아웃","간격(분)","로그인 환경","로그아웃 환경","IP"],
@@ -82,32 +78,103 @@ export function sessions(t:Topic,rows:Fact[]) {
 }
 
 const changes:Record<string,string>={"Profile Bio Text":"소개","Profile Name":"프로필 이름",Username:"사용자 이름","Multiple links":"링크"};
+function elapsed(ms:number) {
+  const seconds=ms/1000;
+  const parts=[Math.floor(seconds/86400),Math.floor(seconds/3600)%24,Math.floor(seconds/60)%60,Number((seconds%60).toFixed(3))];
+  return parts.map((n,i)=>n?n+["일","시간","분","초"][i]:"").filter(Boolean).join(" ") || "0초";
+}
+function statusHistory(t:Topic,rows:Fact[]) {
+  const status=rows.filter(r=>r.key==="profile_status_changes")
+    .map(r=>({r,code:r.value("Activation Type","유형","활성화 유형")||"미상",date:day(r.time)}))
+    .sort((a,b)=>(a.r.time||Infinity)-(b.r.time||Infinity));
+  metric(t,"계정 상태 변경",status.length,"건");
+  if (!status.length) return;
+  const dated=status.filter(s=>s.date);
+  const days=groups(dated,s=>s.date);
+  const types=groups(status,s=>s.code);
+  const same=groups(dated,s=>JSON.stringify([s.code,time(s.r.time)]));
+  if (dated.length) {
+    const first=dated[0].date,last=dated.at(-1)!.date;
+    const window=first===last?first+"에":first+"부터 "+last+"까지";
+    t.notes.push(window+" 계정 상태 기록 "+dated.length+"건이 남았습니다. "+(days.size>1?"기록이 있는 날은 "+days.size+"일입니다. ":"")+
+      (types.size===1 && status[0].code!=="미상"?"모두 같은 상태 코드입니다. ":"")+
+      (same.size<dated.length?"같은 초에 같은 코드로 남은 기록을 묶으면 "+same.size+"건입니다.":""));
+  }
+  if (types.has("prevent_from_checkpointed"))
+    t.notes.push("‘prevent_from_checkpointed’는 내보내기 파일에 적힌 상태 코드입니다. 이 기록만으로는 계정이 잠겼거나 해제됐는지 알 수 없습니다.");
+  table(t,"날짜별 계정 상태 기록",["날짜","기록 수","서로 다른 시각 수","첫 기록","마지막 기록","첫 기록부터 마지막까지","상태 코드"],
+    Array.from(days,([date,list])=>{
+      const first=list[0].r,last=list.at(-1)!.r;
+      return line([date,list.length,new Set(list.map(s=>time(s.r.time))).size,time(first.time).slice(11),time(last.time).slice(11),
+        list.length>1?elapsed(last.time-first.time):null,[...new Set(list.map(s=>s.code))].join(", ")],first.ref);
+    }).reverse(),"한국 시간 기준입니다. 같은 초에 남은 기록도 원본 건수에 모두 포함합니다.",1);
+  table(t,"계정 상태 변화",["기록 시각","상태 코드","직전 기록과 비교","직전 기록과 간격","같은 초의 동일 코드 기록 수"],
+    status.map(({r,code,date},i)=>{
+      const prev=i && date?status[i-1]:undefined;
+      const comparison=!date?"시각 미상":!prev?"첫 기록":code==="미상" || prev.code==="미상"?"비교 불가":prev.code===code?"같은 코드":"다른 코드";
+      return line([time(r.time),code,comparison,prev?elapsed(r.time-prev.r.time):null,
+        date?same.get(JSON.stringify([code,time(r.time)]))!.length:null],r.ref);
+    }),"같은 코드가 반복되어도 각각 별개의 상태 변경인지는 확인할 수 없습니다.");
+  table(t,"계정 상태 코드별 기록",["상태 코드","기록 수","비중(%)","기록일 수","첫 기록","마지막 기록"],
+    Array.from(types,([code,list])=>{
+      const dates=list.filter(s=>s.date);
+      return line([code,list.length,pct(list.length,status.length),new Set(dates.map(s=>s.date)).size,
+        dates.length?time(dates[0].r.time):null,dates.length?time(dates.at(-1)!.r.time):null],list[0].r.ref);
+    }),"시각이 없는 항목은 기록 수에만 포함합니다.",1);
+}
 export function profile(t:Topic,rows:Fact[]) {
-  const edits=rows.filter(r=>r.key==="profile_changes").sort((a,b)=>b.time-a.time).map(r=>{
+  const edits=rows.filter(r=>r.key==="profile_changes").sort((a,b)=>(b.time||0)-(a.time||0)).map(r=>{
     const kind=r.value("Changed","변경 항목"),before=r.value("Previous value","이전 값"),after=r.value("New value","새 값");
-    return {r,kind:Object.hasOwn(changes,kind)?changes[kind]:kind||"미상",before,after};
+    const fields=r.raw.string_map_data;
+    const known=(a:string,b:string)=>typeof (fields?.[a]?.value??fields?.[b]?.value)==="string";
+    const action=!known("Previous value","이전 값") || !known("New value","새 값")?"미확인":
+      before===after?"같은 값":!before?"추가":!after?"삭제":"수정";
+    return {r,kind:Object.hasOwn(changes,kind)?changes[kind]:kind||"미상",before,after,action};
   });
-  const signup=rows.find(r=>r.key==="signup_details"),info=rows.find(r=>r.key==="instagram_profile_information");
+  const signup=rows.find(r=>r.key==="signup_details");
   const milestones=rows.filter(r=>!["profile_changes","profile_status_changes"].includes(r.key))
     .flatMap(r=>[...mapped(r),...leafLabels(r)].filter(f=>time(f.time)).map(f=>({r,key:f.key,date:f.time}))).sort((a,b)=>a.date-b.date);
-  const first=info?.date("첫 스토리 타임"),last=info?.date("마지막 스토리 타임");
-  if (edits.length) t.notes.push("프로필 변경 "+edits.length+"건 중 소개 변경은 "+edits.filter(e=>e.kind==="소개").length+"건, 사용자 이름 변경은 "+edits.filter(e=>e.kind==="사용자 이름").length+"건입니다. 이름의 변경은 과거 대화와 현재 계정의 연결에 영향을 줄 수 있습니다.");
+  const byKind=Array.from(groups(edits,e=>e.kind)).sort((a,b)=>b[1].length-a[1].length);
+  const dates=groups(edits.filter(e=>day(e.r.time)),e=>day(e.r.time));
+  if (edits.length) {
+    const top=byKind[0][1].length;
+    const names=byKind.filter(([,v])=>v.length===top).map(([k])=>k);
+    t.notes.push("프로필 변경 "+edits.length+"건 중 가장 자주 바꾼 항목은 "+names.join(", ")+"입니다. "+
+      (names.length>1?"각각 ":"")+top+"건("+pct(top,edits.length)!.toFixed(1)+"%)을 차지했습니다.");
+  }
+  if (dates.size) {
+    const latest=edits[0];
+    const repeated=Array.from(dates.values()).filter(v=>v.length>1).length;
+    t.notes.push("가장 최근에는 "+day(latest.r.time)+"에 ‘"+latest.kind+"’ 항목을 변경했습니다."+
+      (repeated?" 하루에 여러 번 변경한 날은 "+repeated+"일입니다.":""));
+  }
   if (signup) metric(t,"가입일",day(signup.time));
   metric(t,"프로필 변경",edits.length,"회");
-  if (first && last && last>=first) metric(t,"첫·마지막 스토리 간격",Math.floor((last-first)/86400000),"일");
-  metric(t,"계정 상태 변경",rows.filter(r=>r.key==="profile_status_changes").length,"회");
-  table(t,"프로필 항목별 변경",["항목","변경","비중(%)","변경 후 값 종류","변경 간격 중앙값(일)","첫날","마지막 날"],
-    Array.from(groups(edits,e=>e.kind),([key,list])=>{
+  const gaps=new Map<Fact,string>();
+  table(t,"프로필 항목별 변경",["항목","변경","비중(%)","추가","수정","삭제","같은 값","미확인","변경 후 값 종류","변경 간격 중앙값","첫날","마지막 날"],
+    byKind.map(([key,list])=>{
       const times=list.map(e=>e.r.time).filter(v=>time(v));
-      return line([key,list.length,pct(list.length,edits.length),new Set(list.map(v=>v.after).filter(Boolean)).size,
-        median(times.slice(1).map((v,i)=>(times[i]-v)/86400000)),...span(times)],list[0].r.ref);
-    }).sort((a,b)=>Number(b.cells[1])-Number(a.cells[1])),"변경 후 값이 비어 있으면 고유 값 계산에서 제외합니다.",1);
-  table(t,"변경 전후 비교",["시각","항목","이전 값","새 값","글자 수 변화"],
-    edits.map(e=>line([time(e.r.time),e.kind,e.before,e.after,lengths(e.after)-lengths(e.before)],e.r.ref)),
-    "내보내기 문자열 기준으로 계산하며 값이 비어 있으면 0자로 셉니다.",undefined,true);
-  const status=rows.filter(r=>r.key==="profile_status_changes").sort((a,b)=>a.time-b.time);
-  table(t,"계정 상태 변화",["기록 시각","상태","직전 변경과 간격(일)"],status.map((r,i)=>line([time(r.time),r.value("Activation Type","유형"),
-    i && r.time && status[i-1].time ? (r.time-status[i-1].time)/86400000:null],r.ref)));
+      const intervals=times.slice(1).map((v,i)=>times[i]-v);
+      intervals.forEach((v,i)=>gaps.set(list[i].r,elapsed(v)));
+      const typical=median(intervals);
+      return line([key,list.length,pct(list.length,edits.length),
+        ...["추가","수정","삭제","같은 값","미확인"].map(a=>list.filter(e=>e.action===a).length),
+        new Set(list.map(v=>v.after).filter(Boolean)).size,
+        typical===null?null:elapsed(typical),...span(times)],list[0].r.ref);
+    }),"빈 값에 내용을 넣으면 추가, 내용을 비우면 삭제로 셉니다. 전후 필드가 누락되면 미확인으로 분류하고 빈 값은 값 종류에서 제외합니다.",1);
+  const kinds=byKind.map(([key])=>key);
+  table(t,"연도별 프로필 변경",["연도","변경 수","변경한 날",...kinds],
+    Array.from(groups(edits.filter(e=>day(e.r.time)),e=>day(e.r.time).slice(0,4)),([year,list])=>
+      line([year,list.length,new Set(list.map(e=>day(e.r.time))).size,...kinds.map(k=>list.filter(e=>e.kind===k).length)],list[0].r.ref)),
+    "날짜가 확인되는 변경만 집계합니다.",1);
+  table(t,"날짜별 프로필 변경",["날짜","변경 수","변경 순서","첫 변경부터 마지막까지"],
+    Array.from(dates,([date,list])=>line([date,list.length,list.slice().reverse().map(e=>e.kind+"("+e.action+")").join(" → "),
+      list.length>1?elapsed(list[0].r.time-list.at(-1)!.r.time):null],list[0].r.ref)),
+    "같은 날 여러 항목을 바꾼 경우 시간순으로 표시합니다.",1);
+  table(t,"변경 전후 비교",["시각","항목","구분","이전 값","새 값","글자 수 변화","같은 항목의 직전 변경과 간격"],
+    edits.map(e=>line([time(e.r.time),e.kind,e.action,e.before,e.after,e.action==="미확인"?null:lengths(e.after)-lengths(e.before),gaps.get(e.r)??null],e.r.ref)),
+    "글자 수는 내보내기 문자열 기준입니다. 같은 항목의 직전 기록이 있을 때만 간격을 표시합니다.",undefined,true);
+  statusHistory(t,rows);
   table(t,"가입 이후 주요 시점",["시각","기록","항목","가입일과 간격(일)"],
     milestones.map(m=>line([time(m.date),m.r.name,m.key,signup?.time?Math.floor((m.date-signup.time)/86400000):null],m.r.ref)),
     "개별 항목에 적힌 시각 기준입니다. Edits 등록과 프로필 정보 갱신은 각각의 시각을 사용합니다.");
@@ -121,27 +188,6 @@ export function profile(t:Topic,rows:Fact[]) {
 }
 
 export function locations(t:Topic,rows:Fact[]) {
-  const geo=rows.filter(r=>r.key==="last_known_location");
-  const base=rows.find(r=>r.key==="profile_based_in");
-  const places=rows.filter(r=>r.key==="locations_of_interest").flatMap(r=>r.fields.filter(f=>f.context==="관심 위치").map(f=>f.text)).filter(Boolean);
-  const map=rows.filter(r=>r.key==="instagram_friend_map");
-  if (places.length||geo.length) t.notes.push("관심 위치 "+places.length+"건과 최근 위치 기록 "+geo.length+"건은 별개입니다. 관심 목록을 방문 이력으로 사용하거나 좌표로 이동 경로를 만들지 않았습니다.");
-  metric(t,"관심 위치 표기",new Set(places).size,"개");
-  if (geo.length) metric(t,"최근 GPS 기록일",day(geo[0].date("GPS 업로드 시간")||geo[0].time));
-  if (map.length) metric(t,"최근 지도 확인",day(map[0].date("마지막으로 친구 지도를 본 시간"))||null);
-  table(t,"좌표 정보 비교",["기록일","대략 좌표","정확 좌표","두 좌표 거리(m)"],geo.map(r=>{
-    function pair(prefix:string) {
-      const a=numeric(r.value(prefix+" 위도")),b=numeric(r.value(prefix+" 경도"));
-      return a!==null && b!==null && Math.abs(a)<=90 && Math.abs(b)<=180 ? [a*Math.PI/180,b*Math.PI/180] : null;
-    }
-    const a=pair("대략적인"),b=pair("정확한");
-    const h=a&&b ? Math.sin((a[0]-b[0])/2)**2+Math.cos(a[0])*Math.cos(b[0])*Math.sin((a[1]-b[1])/2)**2:null;
-    return line([day(r.time),a?"제공":"미제공",b?"제공":"미제공",h===null?null:12742000*Math.asin(Math.sqrt(Math.min(1,h)))],r.ref);
-  }),"두 좌표 사이의 구면거리입니다. 실제 이동 거리나 위치 오차로 볼 수 없습니다.");
-  const area=[base?.value("시/군"),base?.value("지역"),base?.value("국가")].filter(Boolean);
-  table(t,"관심 위치와 프로필 지역",["관심 위치","프로필 지역과 같은 표기"],places.map(p=>line([p,area.length?area.includes(p)?"예":"아니요":null])),
-    "관심 위치는 실제 방문 기록이 아닙니다.",undefined,true);
-  table(t,"친구 지도 설정 시점",["항목","시각","상태"],map.flatMap(r=>leafLabels(r).map(f=>line([f.key,time(f.time),f.value],r.ref))),
-    "시각이 0이면 미제공으로 처리합니다.",undefined,true);
-  settingRows(t,rows.filter(r=>r.key!=="instagram_friend_map"),"위치 세부 값");
+  const count=rows.reduce((n,r)=>n+r.fields.filter(f=>f.context==="관심 위치" && f.text).length,0);
+  metric(t,"관심 위치",count,"건");
 }

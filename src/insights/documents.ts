@@ -4,8 +4,8 @@ import { freq, lengths, mean, median, words } from "./core.ts";
 
 type Section = {name:string; chars:number; tokens:number; text:string};
 type ColumnSummary = {sheet:string; column:string; present:number; unique:number; numbers:number;
-  low:number|null; high:number|null; median:number|null; mean:number|null; formulas:number};
-type Sheet = {name:string; rows:number; columns:number; filled:number; formulas:number; cells:[string,string,string][]};
+  low:number|null; high:number|null; median:number|null; mean:number|null};
+type Sheet = {name:string; rows:number; columns:number; filled:number; cells:[string,string][]};
 export type DocumentData = {
   sections:Section[];
   words:[string,number][];
@@ -41,40 +41,38 @@ function xml(raw:string,onOpen:(name:string,attr:Record<string,string>)=>void,on
   parse.end(raw);
 }
 function spreadsheet(raw:string,name:string,shared:string[],result:DocumentData) {
-  let ref="",kind="",v="",formula="",inside="",active=false;
+  let ref="",kind="",v="",inside="",active=false;
   const cells:Sheet["cells"]=[];
-  const columns=new Map<string,{vals:string[]; nums:number[]; formulas:number}>();
+  const columns=new Map<string,{vals:string[]; nums:number[]}>();
   const rows=new Set<string>();
   xml(raw,(tag,a)=>{
     if (tag==="c") {
-      active=true;ref=a.r||"";kind=a.t||"n";v="";formula="";
+      active=true;ref=a.r||"";kind=a.t||"n";v="";
     }
-    if (active && ["v","t","f"].includes(tag)) inside=tag;
+    if (active && ["v","t"].includes(tag)) inside=tag;
   },s=>{
-    if (inside==="f") formula+=s;
-    else if (inside) v+=s;
+    if (inside) v+=s;
   },tag=>{
     if (tag===inside) inside="";
     if (tag!=="c") return;
     active=false;
-    if (!v && !formula) return;
+    if (!v) return;
+    const display=kind==="s" ? shared[Number(v)]??v : kind==="b"?v==="1"?"참":"거짓":v;
+    if (!display) return;
     const key=ref.replace(/\d/g,"");
     rows.add(ref.replace(/\D/g,""));
-    if (!columns.has(key)) columns.set(key,{vals:[],nums:[],formulas:0});
+    if (!columns.has(key)) columns.set(key,{vals:[],nums:[]});
     const stats=columns.get(key)!;
-    const display=kind==="s" && v ? shared[Number(v)]??v : kind==="b"?v==="1"?"참":"거짓":v;
-    if (display) stats.vals.push(display);
-    if (kind==="n" && v && Number.isFinite(Number(v))) stats.nums.push(Number(v));
-    if (formula) stats.formulas++;
-    cells.push([ref,display,formula]);
+    stats.vals.push(display);
+    if (kind==="n" && Number.isFinite(Number(v))) stats.nums.push(Number(v));
+    cells.push([ref,display]);
   });
-  for (const [column,{vals,nums,formulas}] of columns) {
+  for (const [column,{vals,nums}] of columns) {
     const sorted=nums.sort((a,b)=>a-b);
     result.columns.push({sheet:name,column,present:vals.length,unique:new Set(vals).size,numbers:nums.length,
-      low:sorted[0]??null,high:sorted.at(-1)??null,median:median(nums),mean:mean(nums),formulas});
+      low:sorted[0]??null,high:sorted.at(-1)??null,median:median(nums),mean:mean(nums)});
   }
-  result.sheets.push({name,rows:rows.size,columns:columns.size,filled:cells.length,
-    formulas:cells.filter(c=>c[2]).length,cells});
+  result.sheets.push({name,rows:rows.size,columns:columns.size,filled:cells.length,cells});
   return cells.map(c=>c[1]).join("\n");
 }
 export async function readDocument(bytes:Uint8Array<ArrayBuffer>,format:string) {

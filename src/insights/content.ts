@@ -1,4 +1,4 @@
-import { fmt, type Fact, type Topic, type Cell, type Line, day, time, span, hour, line, table, groups, dist, freq, text, normalized, words, pct, mean, median, sum, metric, lengths, host, url, dateSummary, numeric, array } from "./core.ts";
+import { fmt, type Fact, type Topic, day, time, span, hour, line, table, groups, dist, freq, text, words, pct, mean, median, sum, metric, lengths, url, dateSummary, array } from "./core.ts";
 
 export const viewKeys=["posts_viewed","videos_watched","stories_viewed"];
 export const responseKeys=["likes","comments","polls","questions","quizzes","emoji_sliders","story_reaction_sticker_reactions","question_media_response"];
@@ -31,11 +31,13 @@ export function content(t:Topic,rows:Fact[]) {
   const saved=rows.filter(r=>r.key==="saved_posts");
   const liked=rows.filter(r=>r.key==="likes");
   if (views.length) {
-    if (seen.length) t.notes.push("콘텐츠 코드를 확인한 "+seen.length.toLocaleString("ko-KR")+"개 중 "+repeats.length+"개("+pct(repeats.length,seen.length)!.toFixed(1)+"%)가 두 번 이상 등장했습니다. 반복 기록에는 자동 재생이나 다시 노출된 경우도 포함될 수 있습니다.");
-    metric(t,"조회·시청 기록",views.length,"건");
-    metric(t,"식별한 콘텐츠",seen.length,"개");
-    metric(t,"2회 이상 기록",repeats.length,"개");
-    metric(t,"조회와 저장이 모두 있는 콘텐츠",seen.filter(v=>v.some(r=>r.key==="saved_posts")).length,"개");
+    if (seen.length) t.notes.push("콘텐츠 "+seen.length.toLocaleString("ko-KR")+"개 중 "+repeats.length+"개("+pct(repeats.length,seen.length)!.toFixed(1)+"%)가 두 번 이상 표시됐습니다. 자동 재생도 포함될 수 있습니다.");
+    metric(t,"내가 본 콘텐츠의 총 조회 횟수",views.length,"건");
+    if (seen.length) {
+      metric(t,"중복을 제외한 콘텐츠 수",seen.length,"개");
+      metric(t,"내가 두 번 이상 본 콘텐츠",repeats.length,"개");
+      if (saved.length) metric(t,"내가 보고 저장한 콘텐츠",seen.filter(v=>v.some(r=>r.key==="saved_posts")).length,"개");
+    }
   }
   if (views.length) table(t,"유형별 반복 조회",["유형","기록","ID 확인","고유 콘텐츠","반복 기록","작성자 수","가장 잦은 시간"],
     Array.from(groups(views,r=>r.name),([name,items])=>{
@@ -80,11 +82,10 @@ export function participation(t:Topic,rows:Fact[]) {
   const answers=rows.map(r=>r.value("답변","Answer")).filter(Boolean);
   const identified=rows.map(r=>r.owner()).filter(Boolean);
   const leaders=freq(identified).slice(0,5);
-  if (leaders.length) t.notes.push("상대를 확인한 참여 "+fmt(identified.length)+"건 중 상위 "+leaders.length+"개 계정에 "+fmt(sum(leaders.map(v=>v[1])))+"건("+pct(sum(leaders.map(v=>v[1])),identified.length)!.toFixed(1)+"%)이 모였습니다. 상대를 특정하지 못한 "+(rows.length-identified.length)+"건은 제외했습니다.");
-  metric(t,"확인된 상대",new Set(rows.map(r=>r.owner()).filter(Boolean)).size,"계정");
-  metric(t,"상대 미확인",rows.filter(r=>!r.owner()).length,"건");
-  if (polls.length) metric(t,"투표당 평균 선택지",mean(polls.map(r=>r.fields.filter(f=>/^옵션 \d+$/.test(f.key) && f.text).length).filter(Boolean)),"개");
-  if (answers.length) metric(t,"답변 길이 중앙값",median(answers.map(lengths)),"자");
+  const accounts=new Set(identified).size;
+  if (accounts>leaders.length) t.notes.push("참여 "+fmt(identified.length)+"건 중 상위 "+leaders.length+"개 계정에 "+fmt(sum(leaders.map(v=>v[1])))+"건("+pct(sum(leaders.map(v=>v[1])),identified.length)!.toFixed(1)+"%)이 모였습니다.");
+  metric(t,"참여",rows.length,"건");
+  metric(t,"교류한 계정",accounts,"개");
   byOwner(t,rows,"상대별 스토리 참여와 댓글");
   const voteData=polls.map(r=>{
     const options=r.fields.filter(f=>/^옵션 \d+$/.test(f.key) && f.text);
@@ -107,56 +108,5 @@ export function participation(t:Topic,rows:Fact[]) {
         items.filter(r=>array(r.raw.media_list_data).length).length,items.filter(r=>!r.owner()).length],items[0].ref);
     }),"본문의 멘션은 댓글을 단 게시물의 소유자로 간주하지 않습니다.");
   dist(t,"내가 쓴 댓글과 답변의 단어","단어",[...commentValues,...answers].flatMap(words),"URL과 기호를 제외한 두 글자 이상 연속된 글자 기준입니다.",true);
-  dateSummary(t,rows);
-}
-
-// Instagram's Korean link-history timestamps are local clock strings without a zone.
-// Only subtract two such clock readings, never compare them to Unix timestamps.
-export function sessionClock(value:string) {
-  const m=value.trim().match(/^(\d{1,2})월\s*(\d{1,2})일?,?\s*(\d{4})\s+(\d{1,2}):(\d\d):(\d\d)\s*(오전|오후)$/);
-  if (!m) return NaN;
-  const [,mo,d,y,h,min,s]=m.map(Number);
-  if (h<1||h>12||min>59||s>59||mo<1||mo>12||d<1) return NaN;
-  const ms=Date.UTC(y,mo-1,d,h%12+(m[7]==="오후"?12:0),min,s);
-  return new Date(ms).getUTCDate()===d ? ms : NaN;
-}
-export function searchLinks(t:Topic,rows:Fact[],following:Set<string>) {
-  const queries=rows.filter(r=>r.key==="search").map(r=>({r,
-    q:r.value("검색어","Search") || text(r.raw.title) || text(r.raw.string_list_data?.[0]?.value) || r.account()}));
-  const visits=rows.filter(r=>r.key==="link_history").map(r=>{
-    const address=r.value("방문한 웹사이트 링크","URL")||r.link();
-    const start=sessionClock(r.value("웹사이트 세션 시작 시간")),end=sessionClock(r.value("웹사이트 세션 종료 시간"));
-    return {r,domain:host(address)||"주소 미확인",duration:end>=start ? (end-start)/1000 : null};
-  });
-  const terms=groups(queries.filter(s=>s.q),s=>normalized(s.q));
-  const durations=visits.map(s=>s.duration).filter(d=>d!==null);
-  if (durations.length) {
-    const short=durations.filter(n=>n<=5).length;
-    t.notes.push("시작과 종료가 있는 방문 "+durations.length+"건 중 "+short+"건이 5초 이내였습니다. 평균 "+mean(durations)!.toFixed(1)+"초와 중앙값 "+median(durations)+"초를 함께 보면 긴 세션의 영향을 구분할 수 있습니다.");
-  }
-  if (queries.length) {
-    metric(t,"서로 다른 검색어",terms.size,"개");
-    metric(t,"반복 검색어",Array.from(terms.values()).filter(v=>v.length>1).length,"개");
-  }
-  if (visits.length) {
-    metric(t,"도메인",new Set(visits.map(v=>v.domain).filter(v=>v!=="주소 미확인")).size,"개");
-    metric(t,"세션 길이 중앙값",median(durations),"초");
-  }
-  table(t,"검색어별 반복과 최근 기록",["검색어","유형","횟수","기록일","첫날","마지막 날","팔로잉 목록에 있음"],
-    Array.from(terms,([q,items])=>{
-      const dates=items.map(s=>s.r.time), isProfile=items.some(s=>s.r.kind==="profile_searches");
-      return line([q,Array.from(new Set(items.map(s=>s.r.name))).join(" · "),items.length,new Set(dates.map(day).filter(Boolean)).size,
-        ...span(dates),isProfile&&following.size?(following.has(q.replace(/^@/,""))?"예":"아니요"):null],items[0].r.ref);
-    }).sort((a,b)=>Number(b.cells[2])-Number(a.cells[2])),
-    "앞뒤 공백과 대소문자를 통일합니다. 프로필 검색만 팔로잉 목록과 비교합니다. 검색어 미제공 "+(queries.length-Array.from(terms.values()).flat().length)+"건은 제외했습니다.",2);
-  table(t,"사이트별 방문과 세션 길이",["도메인","방문","활동일","시간 확인","합계(초)","중앙값(초)","최장(초)","마지막 날"],
-    Array.from(groups(visits,s=>s.domain),([name,items])=>{
-      const d=items.map(s=>s.duration).filter(v=>v!==null), dates=items.map(s=>s.r.time);
-      return line([name,items.length,new Set(dates.map(day).filter(Boolean)).size,d.length,d.length?sum(d):null,median(d),
-        d.length?Math.max(...d):null,span(dates)[1]],items[0].r.ref);
-    }).sort((a,b)=>Number(b.cells[1])-Number(a.cells[1])),
-    "세션 종료에서 시작을 뺀 시간입니다. 실제 집중 시간과 다를 수 있고 일부 세션은 겹칠 수 있습니다. 해석 불가·역순 "+(visits.length-durations.length)+"건은 제외했습니다.",1);
-  table(t,"페이지별 세션",["방문 시각","도메인","세션(초)","페이지 제목"],visits.map(s=>
-    line([time(s.r.time),s.domain,s.duration,s.r.value("방문한 웹사이트 페이지의 제목")],s.r.ref)),"",2,true);
   dateSummary(t,rows);
 }
