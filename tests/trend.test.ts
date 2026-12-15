@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { add, bin, merge, ownActivities } from "../src/model.ts";
 import { trendData } from "../src/trend.ts";
 import { analyze } from "../src/archive.ts";
-import { readFile } from "node:fs/promises";
+import { boundaryArchive } from "./boundaryArchive.ts";
 
 test("대시보드의 날짜·요일·시간 집계는 내가 한 활동만 사용한다", async () => {
-  const data = await readFile(new URL("../public/example.zip", import.meta.url));
-  const report = await analyze(new Blob([data]));
+  const report = await analyze(await boundaryArchive());
   const b = bin();
   for (const key of ownActivities(report.groups)) merge(b,report.groups[key]);
   assert.equal(b.count,33);

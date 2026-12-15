@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { boundaryArchive } from "./boundaryArchive.ts";
 import { BlobWriter, ZipWriter, TextReader } from "@zip.js/zip.js";
 import { readDocument } from "../src/insights/documents.ts";
 import { fileTopics } from "../src/insights/files.ts";
@@ -10,9 +10,7 @@ import { ranking } from "../src/model.ts";
 test("가상 ZIP의 공동 1위, 분할 기록, DM 방향, KST 자정과 날짜 누락", async () => {
   const updates: number[][] = [];
   const r = await analyze(
-    new Blob([
-      await readFile(new URL("../public/example.zip", import.meta.url)),
-    ]),
+    await boundaryArchive(),
     (done, total) => updates.push([done, total]),
   );
   assert.equal(r.files.length, 30);

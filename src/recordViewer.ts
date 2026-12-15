@@ -32,7 +32,7 @@ function describe(value: Value, key = "", prefix = ""): string[] {
   const field = key === "value" && prefix ? "" : (Object.hasOwn(fieldNames,key) ? fieldNames[key] : decoded(key));
   return [[prefix, field, text].filter(Boolean).join(" · ")];
 }
-export function recordViewer(root: HTMLElement, source: Blob, files: Item[], chats: Conversation[]) {
+export function recordViewer(root: HTMLElement, source: Blob, files: Item[], chats: Conversation[], demo: boolean) {
   root.innerHTML = '<div class="record-filters"><div class="filters"><label>기록 종류 <select data-kind></select></label><label>원본 파일 <select data-source></select></label></div><details class="source-path"><summary>원본 경로 보기</summary><p></p></details></div><div data-content></div><div data-gallery hidden></div>';
   const kind = root.querySelector<HTMLSelectElement>("[data-kind]")!;
   const select = root.querySelector<HTMLSelectElement>("[data-source]")!;
@@ -142,7 +142,7 @@ export function recordViewer(root: HTMLElement, source: Blob, files: Item[], cha
                   inlineViewer.open(linked,linked.indexOf(attachment));
                 };
                 target.append(open,"\n");
-              } else if (/^https?:\/\/[^\s]+$/i.test(address)) {
+              } else if (!demo && /^https?:\/\/[^\s]+$/i.test(address)) {
                 const link = document.createElement("a");
                 link.href = address; link.textContent = address;
                 link.target = "_blank"; link.rel = "noopener noreferrer";

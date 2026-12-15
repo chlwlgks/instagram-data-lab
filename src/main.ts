@@ -53,14 +53,14 @@ const stamp = (n: number) =>
   Number.isFinite(n)
     ? new Date(n + 32400000).toISOString().slice(0, 10).replaceAll("-", ". ")
     : "—";
-let sampling:AbortController|undefined;
+let loading: AbortController | undefined;
 let worker: Worker | undefined,
   epoch = 0;
 let dispose: (()=>void) | undefined;
 function openImporter() {
   epoch++;
-  sampling?.abort();
-  sampling=undefined;
+  loading?.abort();
+  loading = undefined;
   worker?.terminate();
   worker = undefined;
   const standalone = !dispose;
@@ -130,7 +130,9 @@ function rankBars(r: Report, order: string[]) {
   }).join("")}</ol>`;
 }
 async function run(file: File | null, demo: boolean) {
-  sampling?.abort();
+  loading?.abort();
+  loading = new AbortController();
+  const {signal} = loading;
   worker?.terminate();
   dispose?.();
   dispose = undefined;
@@ -149,9 +151,9 @@ async function run(file: File | null, demo: boolean) {
       </g>
     </svg>
     <h1 id="loading-title">활동 기록 분석 중</h1>
-    <p>${file ? "내 ZIP 파일 · " + size(file.size) : "예시 ZIP 파일"}</p>
+    <p id="loading-file">${file ? "선택한 ZIP 파일 · " + size(file.size) : "예시 ZIP 파일"}</p>
     <div class="loading-info">
-      <span role="status" id="status">파일 여는 중…</span>
+      <span role="status" id="status">${demo ? "예시 데이터 받는 중…" : "파일 여는 중…"}</span>
       <strong id="percent" aria-hidden="true"></strong>
     </div>
     <progress id="progress" value="0" aria-label="ZIP 파일 처리 진행률"></progress>
@@ -171,11 +173,15 @@ async function run(file: File | null, demo: boolean) {
   try {
     let source: Blob;
     if (demo) {
-      const res = await fetch(import.meta.env.BASE_URL + "example.zip");
+      const res = await fetch(import.meta.env.BASE_URL + "example.zip", {signal});
       if (!res.ok) throw Error();
       source = await res.blob();
     } else source = file!;
     if (id !== epoch) return;
+    if (demo) {
+      el("loading-file").textContent = "예시 ZIP 파일 · " + size(source.size);
+      el("status").textContent = "파일 여는 중…";
+    }
     worker = new Worker(new URL("./worker.ts", import.meta.url), {
       type: "module",
     });
@@ -194,8 +200,7 @@ async function run(file: File | null, demo: boolean) {
         ? "리포트 준비 중…"
         : "기록 읽는 중…";
     }
-    sampling=new AbortController();
-    const measure=createSampler(sampling.signal);
+    const measure=createSampler(signal);
     const samples=new Map<number,Sample>();
     worker.onmessage = async ({ data,ports }) => {
       if (id !== epoch) return;
@@ -216,11 +221,13 @@ async function run(file: File | null, demo: boolean) {
         worker = undefined;
         if (!data.report.files.length) { fail("ZIP이 비어 있습니다. 다른 파일을 선택해 주세요."); return; }
         if (frame!==undefined) cancelAnimationFrame(frame);
-        sampling=undefined;
+        loading = undefined;
         const report:Report=data.report;
         const topic=report.details.topics.find(t=>t.id==="media");
         if (topic && samples.size) addSamples(topic,[...samples.values()].sort((a,b)=>a.index-b.index));
-        result(report, demo, source);
+        // The standalone example also comes through the file picker.
+        const sample = demo || report.files.some(f => f.path.normalize() === "네시반_실습_안내.txt");
+        result(report, sample, source);
         return;
       }
       if (!data.total) return;
@@ -235,7 +242,7 @@ async function run(file: File | null, demo: boolean) {
     };
     worker.postMessage(source);
   } catch {
-    fail("데이터를 열 수 없습니다. 파일을 다시 선택해 주세요.");
+    fail(demo ? "예시 데이터를 불러오지 못했습니다. 다시 시도해 주세요." : "데이터를 열 수 없습니다. 파일을 다시 선택해 주세요.");
   }
 }
 function graph(title: string, points: [string, number][]) {
@@ -394,7 +401,7 @@ function result(r: Report, demo: boolean, source: Blob) {
     charts();
   }
   if (el("winner")) el("winner").onchange = updateActivity;
-  const viewer = recordViewer(el("records"), source, r.files, r.social.conversations);
+  const viewer = recordViewer(el("records"), source, r.files, r.social.conversations, demo);
   function navigate(page:Page,trigger?:HTMLElement,room?:number) { navigation.open(page,trigger,room); }
   const social=socialPanel(r.social,viewer.photo,navigate,roomNames);
   const details=detailsPanel(el("deep"),r,{
